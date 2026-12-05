@@ -11,6 +11,8 @@ import { prisma } from '@/lib/db';
 import { parseExcelFile, exportRecipesToExcel, toFullWidth } from '@/lib/excel-import-export';
 import { detectAllergens } from '@/lib/allergen';
 import { calcNutritionForAmount, sumNutrition } from '@/lib/nutrition';
+import { buildLabelIngredientsText } from '@/lib/label-build';
+import { getGenericNameOverrides, getCompositeOverrides } from '@/lib/generic-name-overrides';
 
 // ============================================================
 // POST /api/import-export/import - Excelインポート
@@ -479,7 +481,8 @@ export async function GET(request: Request) {
       category:    { select: { name: true } },
       ingredients: {
         orderBy: [{ sortByWeight: 'desc' }, { displayOrder: 'asc' }],
-        include: { ingredient: { select: { name: true, allergens: true } } },
+        // 2026-12-01: 「原材料」列をラベル印刷と同じ一般名の表記にするため、ラベル作成に必要な項目も取得する
+        include: { ingredient: { select: { name: true, allergens: true, genericName: true, alwaysHideFromLabel: true, originCountry: true, compositeIngredients: true, compositeAdditives: true } } },
       },
       steps: { orderBy: { stepNumber: 'asc' } },
     },
@@ -487,6 +490,13 @@ export async function GET(request: Request) {
     // 分かれて見え、一括編集しやすくなる（isActive: false(0) < true(1) なのでasc順で非表示が先）。
     orderBy: [{ isActive: 'asc' }, { categoryId: 'asc' }, { name: 'asc' }],
   });
+
+  // 自分専用の一般名・複合原材料の上書きを全レシピ分まとめて1回ずつ取得する（ラベル印刷と同じ値を使うため）
+  const allIngredientIds = recipes.flatMap(r => r.ingredients.map(i => i.ingredientId));
+  const [genericNameOverrides, compositeOverrides] = await Promise.all([
+    getGenericNameOverrides(session.user.id, allIngredientIds),
+    getCompositeOverrides(session.user.id, allIngredientIds),
+  ]);
 
   const exportData = recipes.map(r => ({
     isActive:       r.isActive,
@@ -508,9 +518,10 @@ export async function GET(request: Request) {
     shelfLifeDays:  r.shelfLifeDays,
     shelfLifeType:  r.shelfLifeType,
     storageMethod:  r.storageMethod ?? null,
-    ingredientsLabel: r.ingredients
-      .map(i => i.ingredient?.name ?? i.ingredientNameOverride ?? '')
-      .join('、'),
+    // 2026-12-01: 以前はレシピの材料名を「、」でつないだだけだった。ラベルに印字される一般名・表記
+    // （同名合算・重量順・非表示設定・複合原材料・アレルゲン表示を含む）と同じ文字列にする。
+    // インポート時、この列（ingredientsText）は読み込んでも登録には使っていないので影響しない。
+    ingredientsLabel: buildLabelIngredientsText(r.ingredients as any, genericNameOverrides, compositeOverrides).ingredientsLabel,
     notes:          r.notes,
     qualityControl: r.qualityControl ?? null,
     printComment:   r.printComment ?? null,

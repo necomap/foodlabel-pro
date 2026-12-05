@@ -12,7 +12,7 @@ import { generateLabelContent, getDefaultDisplaySettings } from '@/lib/label';
 import { buildIngredientsLabel, collectRecipeAllergens, prepareIngredientsForLabel, checkMasterAllergens } from '@/lib/allergen';
 import { computeLiveRecipeNutrition, calcPerUnit, roundForDisplay } from '@/lib/nutrition';
 import { computeLabelHash } from '@/lib/label-check';
-import { getGenericNameOverrides, getCompositeOverrides, resolveComposite, getNameEnOverrides } from '@/lib/generic-name-overrides';
+import { getGenericNameOverrides, getCompositeOverrides, resolveComposite, getNameEnOverrides, type CompositeOverride } from '@/lib/generic-name-overrides';
 import type { RecipeDetail, LabelConfig, LabelContent, BakingStep } from '@/types';
 
 export const labelConfigSchema = z.object({
@@ -228,6 +228,84 @@ function fetchRecipeForLabel(userId: string, recipeId: string) {
 
 export type RecipeForLabel = NonNullable<Awaited<ReturnType<typeof fetchRecipeForLabel>>>;
 
+// ============================================================
+// ラベルに印字する「原材料名」の文字列とアレルゲン集約（2026-12-01 切り出し）
+// ============================================================
+// ラベル印刷（下の buildRecipeLabel）と Excel エクスポート（app/api/import-export）の両方で使う。
+// エクスポートの「原材料」列をラベルと同じ一般名の表記にするため、同じ関数を通して表示のずれを防ぐ。
+// ingredients には食材マスタの name / allergens / genericName / alwaysHideFromLabel / originCountry /
+// compositeIngredients / compositeAdditives を include したレシピ材料を渡すこと。
+// 並び順は関数内でラベルと同じ順（重量順指定のg材料は重い順、それ以外は表示順）に並べ替える。
+type LabelIngredientInput = {
+  ingredientId: string | null;
+  ingredientNameOverride: string | null;
+  amount: unknown;
+  unit: string;
+  displayOrder: number;
+  sortByWeight: boolean;
+  originCountry: string | null;
+  isAdditive: boolean | null;
+  additiveReason: string | null;
+  allergenOverride: unknown;
+  ingredient: {
+    name: string; allergens: string[]; genericName?: string | null;
+    compositeIngredients?: string | null; compositeAdditives?: string | null;
+  } | null;
+};
+
+export function sortIngredientsForLabel<T extends { sortByWeight: boolean; unit: string; amount: unknown; displayOrder: number }>(ingredients: T[]): T[] {
+  return [...ingredients].sort((a, b) => {
+    if (a.sortByWeight && a.unit === 'g') return Number(b.amount) - Number(a.amount);
+    return a.displayOrder - b.displayOrder;
+  });
+}
+
+export function buildLabelIngredientsText<T extends LabelIngredientInput>(
+  ingredients: T[],
+  genericNameOverrides: Map<string, string>,
+  compositeOverrides: Map<string, CompositeOverride>,
+): { ingredientsLabel: string; allergenInfo: ReturnType<typeof collectRecipeAllergens> } {
+  const sorted = sortIngredientsForLabel(ingredients);
+  const resolveGenericName = (ing: T): string | null =>
+    (ing.ingredientId && genericNameOverrides.get(ing.ingredientId)) || ing.ingredient?.genericName || null;
+  const compositeOf = (ing: T) => resolveComposite(compositeOverrides, ing.ingredientId, ing.ingredient as any);
+
+  const allergenInfo = collectRecipeAllergens(
+    sorted.map(ing => ({
+      allergens:        ing.ingredient?.allergens ?? [],
+      allergenOverride: ing.allergenOverride as any,
+      ingredientName:   resolveGenericName(ing) || ing.ingredient?.name || ing.ingredientNameOverride || '',
+      // 食材マスタに紐づいている材料は、マスタ側のallergensのみを信頼する（名前からの自動再判定はしない）
+      hasIngredientLink: !!ing.ingredientId,
+      compositeText: [compositeOf(ing).compositeIngredients, compositeOf(ing).compositeAdditives].filter(Boolean).join('、'),
+    }))
+  );
+
+  const ingredientsLabel = buildIngredientsLabel(
+    prepareIngredientsForLabel(
+      sorted.map(i => ({
+        ingredientName: resolveGenericName(i) || i.ingredient?.name || i.ingredientNameOverride || '',
+        amount: Number(i.amount),
+        // レシピ側で個別に原産地を指定していなければ、食材マスタ側の原産地（デフォルト）を使う。
+        // これが無いと、食材マスタで原産地を後から入力・修正しても、既存のレシピ（材料が
+        // マスタに紐づけられた時点で原産地が未入力だったもの）には反映されないままになる。
+        originCountry: i.originCountry || (i.ingredient as any)?.originCountry || undefined,
+        unit: i.unit,
+        displayOrder: i.displayOrder,
+        sortByWeight: i.sortByWeight,
+        isAdditive: i.isAdditive ?? false,
+        additiveReason: i.additiveReason ?? undefined,
+        hideFromLabel: (i as any).hideFromLabel ?? false,
+        ingredientAlwaysHideFromLabel: (i.ingredient as any)?.alwaysHideFromLabel ?? false,
+        ...compositeOf(i),
+      }))
+    ),
+    allergenInfo.all
+  );
+
+  return { ingredientsLabel, allergenInfo };
+}
+
 /**
  * レシピ1件分のラベル内容を組み立てる。レシピが見つからなければ null。
  * 引数の shopInfo は書き換えない（まとめて印刷で使い回すため、内部でコピーして使う）。
@@ -269,10 +347,7 @@ export async function buildRecipeLabel(
     .filter(r => r.notWeighable && !r.unconfirmed)
     .forEach(r => warnings.push(`「${r.ing.ingredient?.name ?? r.ing.ingredientNameOverride ?? '不明'}」は単位が「${r.ing.unit}」のため栄養成分の計算に含まれていません（g・kg・ml・Lで入力すると計算されます）`));
   // RecipeDetail 形式に変換
-  const sortedIngredients = [...recipe.ingredients].sort((a, b) => {
-    if (a.sortByWeight && a.unit === 'g') return Number(b.amount) - Number(a.amount);
-    return a.displayOrder - b.displayOrder;
-  });
+  const sortedIngredients = sortIngredientsForLabel(recipe.ingredients);
 
   // 自分が所有していない共有食材でも「自分専用の一般名」が設定されていれば優先する
   // （詳細はlib/generic-name-overrides.ts）。実際に印字される内容に反映させる必要があるため、
@@ -303,16 +378,8 @@ export async function buildRecipeLabel(
   const nameEnOf = (ing: typeof sortedIngredients[number]): string | null =>
     (ing.ingredientId && nameEnOverrides.get(ing.ingredientId)) || (ing.ingredient as any)?.nameEn || null;
 
-  const allergenInfo = collectRecipeAllergens(
-    sortedIngredients.map(ing => ({
-      allergens:        ing.ingredient?.allergens ?? [],
-      allergenOverride: ing.allergenOverride,
-      ingredientName:   resolveGenericName(ing) || ing.ingredient?.name || ing.ingredientNameOverride || '',
-      // 食材マスタに紐づいている材料は、マスタ側のallergensのみを信頼する（名前からの自動再判定はしない）
-      hasIngredientLink: !!ing.ingredientId,
-      compositeText: [compositeOf(ing).compositeIngredients, compositeOf(ing).compositeAdditives].filter(Boolean).join('、'),
-    }))
-  );
+  // 原材料名の文字列とアレルゲン集約（Excelエクスポートと共通の関数。2026-12-01）
+  const { ingredientsLabel, allergenInfo } = buildLabelIngredientsText(recipe.ingredients as any, genericNameOverrides, compositeOverrides);
 
   // 食材マスタの最新値から再計算した合計（保存時点の古い合計値ではなく）。上のliveNutrition参照。
   const totalNutrition = liveNutrition.total;
@@ -343,27 +410,7 @@ export async function buildRecipeLabel(
     totalCost:      recipe.totalCost  ? Number(recipe.totalCost)  : null,
     totalWeightG:   recipe.totalWeightG ? Number(recipe.totalWeightG) : null,
     nutrition:      totalNutrition,
-    ingredientsLabel: buildIngredientsLabel(
-      prepareIngredientsForLabel(
-        sortedIngredients.map(i => ({
-          ingredientName: resolveGenericName(i) || i.ingredient?.name || i.ingredientNameOverride || '',
-          amount: Number(i.amount),
-          // レシピ側で個別に原産地を指定していなければ、食材マスタ側の原産地（デフォルト）を使う。
-          // これが無いと、食材マスタで原産地を後から入力・修正しても、既存のレシピ（材料が
-          // マスタに紐づけられた時点で原産地が未入力だったもの）には反映されないままになる。
-          originCountry: i.originCountry || (i.ingredient as any)?.originCountry || undefined,
-          unit: i.unit,
-          displayOrder: i.displayOrder,
-          sortByWeight: i.sortByWeight,
-          isAdditive: i.isAdditive ?? false,
-          additiveReason: i.additiveReason ?? undefined,
-          hideFromLabel: (i as any).hideFromLabel ?? false,
-          ingredientAlwaysHideFromLabel: (i.ingredient as any)?.alwaysHideFromLabel ?? false,
-          ...compositeOf(i),
-        }))
-      ),
-      allergenInfo.all
-    ),
+    ingredientsLabel,
     allergensLabel: allergenInfo.all.join('・'),
     allergens:      allergenInfo as unknown as string[],
     hasUnconfirmedNutrition: resolvedIngredients.some(r => r.unconfirmed),

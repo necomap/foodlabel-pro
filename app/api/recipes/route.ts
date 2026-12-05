@@ -34,6 +34,11 @@ export async function GET(request: Request) {
     ...(categoryId && { categoryId }),
   };
 
+  // 2026-12-01（速度改善）: 読み取り専用判定は一覧の結果を使わないので、件数・一覧の取得と同時に走らせる
+  // （以前は 件数＋一覧 → 複合原材料の上書き → 読み取り専用判定 と3回順番に待っていた）
+  const readOnlyIdsPromise = getReadOnlyRecipeIds(session.user.id, (session.user as any).plan ?? 'free');
+  readOnlyIdsPromise.catch(() => {}); // 先に下の問い合わせが失敗した場合の「未処理のエラー」警告を防ぐ（結果は下で await する）
+
   const [total, recipes] = await Promise.all([
     prisma.recipe.count({ where }),
     prisma.recipe.findMany({
@@ -98,7 +103,7 @@ export async function GET(request: Request) {
   // プラン上限を超えている場合、作成日が古い順に上限超え分をreadOnlyにする。
   // 表示中のページ内だけで判定すると結果がぶれるため、そのユーザーの全アクティブレシピを
   // 対象に判定するgetReadOnlyRecipeIds（lib/plan-limits.ts）を使う（2026-08 修正）。
-  const readOnlyIds = await getReadOnlyRecipeIds(session.user.id, (session.user as any).plan ?? 'free');
+  const readOnlyIds = await readOnlyIdsPromise;
   if (readOnlyIds.size > 0) {
     items.forEach((r: any) => { r.readOnly = readOnlyIds.has(r.id); });
   }

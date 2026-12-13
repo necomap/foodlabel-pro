@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Plus, Search, Filter, AlertTriangle, ChevronRight, Flame, Tag, TrendingUp, RefreshCw, Package, Printer, EyeOff, Eye, CheckSquare, Square, ClipboardList, Sparkles, Tags, ShieldAlert, FileText } from 'lucide-react';
+import { Plus, Search, Filter, AlertTriangle, ChevronRight, Flame, Tag, TrendingUp, RefreshCw, Package, Printer, EyeOff, Eye, CheckSquare, Square, ClipboardList, Sparkles, Tags, ShieldAlert, FileText, FolderOpen } from 'lucide-react';
 import toast from 'react-hot-toast';
 import SampleRecipePicker from '@/components/recipe/SampleRecipePicker';
 
@@ -318,6 +318,12 @@ export default function RecipesPage() {
                     className="btn-primary flex items-center gap-2 text-sm disabled:opacity-50">
                     <Tags className="w-4 h-4" />{selected.size > 0 ? `${selected.size}件のラベルをまとめて印刷` : 'ラベルを印刷するレシピを選択'}
                   </button>
+                  )}
+                  {/* 2026-12-13: レシピを選ばずに、保存したセットを呼び出すためにまとめて印刷画面を開く */}
+                  {selectPurpose === 'labels' && (
+                  <Link href="/dashboard/labels/batch" className="btn-secondary flex items-center gap-2 text-sm">
+                    <FolderOpen className="w-4 h-4" />保存したセットから呼び出す
+                  </Link>
                   )}
                   {selectPurpose === 'sheet' && (
                   <button onClick={handlePrintSelected} disabled={selected.size === 0}

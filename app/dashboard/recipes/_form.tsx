@@ -685,8 +685,9 @@ export default function RecipeForm() {
               </div>
               <div className="text-xs text-stone-400 pt-3 w-5 text-center">{idx + 1}</div>
 
-              {/* 食材名 */}
-              <div className="flex-1 min-w-0">
+              {/* 食材名。2026-12-13修正: 最小幅が無く、添加物の使用理由欄を出すと横幅を取られて
+                  材料名がほとんど見えなくなっていた。最小幅を付けて縮みすぎないようにする */}
+              <div className="flex-1 min-w-[9rem]">
                 <IngredientSearch
                   value={ing.name}
                   onChange={v => updateIngredient(ing.key, 'name', v)}
@@ -723,44 +724,6 @@ export default function RecipeForm() {
                   className="accent-brand-500" />
                 添加物
               </label>
-              {/* 添加物の使用理由 */}
-              {(ing as IngredientRow).isAdditive && (
-                <div className="flex flex-col gap-1 mt-1">
-                  <select
-                    value={["甘味料として", "着色料として", "保存料として", "増粘剤として", "酸化防止剤として", "発色剤として", "漂白剤として", "防かび剤として", "乳化剤として", "pH調整剤として", "膨張剤として", "香料として", "調味料として", "酸味料として", "強化剤として", "製造用剤として"].includes((ing as IngredientRow).additiveReason ?? '') ? (ing as IngredientRow).additiveReason ?? '' : ((ing as IngredientRow).additiveReason ? 'その他' : '')}
-                    onChange={e => updateIngredient(ing.key, 'additiveReason', e.target.value)}
-                    className="field-input text-xs py-1 text-stone-600 w-auto max-w-xs"
-                  >
-                    <option value="">使用理由を選択</option>
-                    <option value="甘味料として">甘味料（ラベル表記: 甘味料（物質名））</option>
-                    <option value="着色料として">着色料（ラベル表記: 着色料（物質名））</option>
-                    <option value="保存料として">保存料（ラベル表記: 保存料（物質名））</option>
-                    <option value="増粘剤として">増粘剤（ラベル表記: 増粘剤（物質名））</option>
-                    <option value="酸化防止剤として">酸化防止剤（ラベル表記: 酸化防止剤（物質名））</option>
-                    <option value="発色剤として">発色剤（ラベル表記: 発色剤（物質名））</option>
-                    <option value="漂白剤として">漂白剤（ラベル表記: 漂白剤（物質名））</option>
-                    <option value="防かび剤として">防かび剤（ラベル表記: 防かび剤（物質名））</option>
-                    <option value="乳化剤として">乳化剤（ラベル表記: 乳化剤）</option>
-                    <option value="pH調整剤として">pH調整剤（ラベル表記: pH調整剤）</option>
-                    <option value="膨張剤として">膨張剤（ラベル表記: 膨張剤）</option>
-                    <option value="香料として">香料（ラベル表記: 香料）</option>
-                    <option value="調味料として">調味料（ラベル表記: 調味料（物質名））</option>
-                    <option value="酸味料として">酸味料（ラベル表記: 酸味料）</option>
-                    <option value="強化剤として">強化剤（ラベル表記: 物質名のみ）</option>
-                    <option value="製造用剤として">製造用剤（ラベル表記: 物質名のみ）</option>
-                    <option value="その他">その他（自由入力）</option>
-                  </select>
-                  {((ing as IngredientRow).additiveReason === 'その他' || (!(['甘味料として','着色料として','保存料として','増粘剤として','酸化防止剤として','発色剤として','漂白剤として','防かび剤として','乳化剤として','pH調整剤として','膨張剤として','香料として','調味料として','酸味料として','強化剤として','製造用剤として',''].includes((ing as IngredientRow).additiveReason ?? '')))) && (
-                    <input type="text"
-                      value={(ing as IngredientRow).additiveReason === 'その他' ? '' : (ing as IngredientRow).additiveReason ?? ''}
-                      onChange={e => updateIngredient(ing.key, 'additiveReason', e.target.value)}
-                      placeholder="用途名を直接入力（例: 増粘多糖類）"
-                      className="field-input text-xs py-1"
-                    />
-                  )}
-                </div>
-              )}
-
               {/* ラベル非表示フラグ（今回だけ非表示） */}
               {(ing as IngredientRow).ingredientAlwaysHideFromLabel ? (
                 <span className="flex items-center gap-1 text-xs text-stone-400 whitespace-nowrap">
@@ -797,6 +760,45 @@ export default function RecipeForm() {
                 className="mt-2 p-1.5 text-stone-300 hover:text-red-500 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
                 <Trash2 className="w-4 h-4" />
               </button>
+
+              {/* 添加物の使用理由。2026-12-13修正: 行の途中に置くと材料名の欄を押しつぶしていたため、
+                  行の最後に移し、改行して材料名の下の位置（左のボタン・番号の幅だけ字下げ）に表示する */}
+              {(ing as IngredientRow).isAdditive && (
+                <div className="basis-full flex flex-wrap items-center gap-2 pl-12">
+                  <select
+                    value={["甘味料として", "着色料として", "保存料として", "増粘剤として", "酸化防止剤として", "発色剤として", "漂白剤として", "防かび剤として", "乳化剤として", "pH調整剤として", "膨張剤として", "香料として", "調味料として", "酸味料として", "強化剤として", "製造用剤として"].includes((ing as IngredientRow).additiveReason ?? '') ? (ing as IngredientRow).additiveReason ?? '' : ((ing as IngredientRow).additiveReason ? 'その他' : '')}
+                    onChange={e => updateIngredient(ing.key, 'additiveReason', e.target.value)}
+                    className="field-input text-xs py-1 text-stone-600 w-auto max-w-full"
+                  >
+                    <option value="">使用理由を選択</option>
+                    <option value="甘味料として">甘味料（ラベル表記: 甘味料（物質名））</option>
+                    <option value="着色料として">着色料（ラベル表記: 着色料（物質名））</option>
+                    <option value="保存料として">保存料（ラベル表記: 保存料（物質名））</option>
+                    <option value="増粘剤として">増粘剤（ラベル表記: 増粘剤（物質名））</option>
+                    <option value="酸化防止剤として">酸化防止剤（ラベル表記: 酸化防止剤（物質名））</option>
+                    <option value="発色剤として">発色剤（ラベル表記: 発色剤（物質名））</option>
+                    <option value="漂白剤として">漂白剤（ラベル表記: 漂白剤（物質名））</option>
+                    <option value="防かび剤として">防かび剤（ラベル表記: 防かび剤（物質名））</option>
+                    <option value="乳化剤として">乳化剤（ラベル表記: 乳化剤）</option>
+                    <option value="pH調整剤として">pH調整剤（ラベル表記: pH調整剤）</option>
+                    <option value="膨張剤として">膨張剤（ラベル表記: 膨張剤）</option>
+                    <option value="香料として">香料（ラベル表記: 香料）</option>
+                    <option value="調味料として">調味料（ラベル表記: 調味料（物質名））</option>
+                    <option value="酸味料として">酸味料（ラベル表記: 酸味料）</option>
+                    <option value="強化剤として">強化剤（ラベル表記: 物質名のみ）</option>
+                    <option value="製造用剤として">製造用剤（ラベル表記: 物質名のみ）</option>
+                    <option value="その他">その他（自由入力）</option>
+                  </select>
+                  {((ing as IngredientRow).additiveReason === 'その他' || (!(['甘味料として','着色料として','保存料として','増粘剤として','酸化防止剤として','発色剤として','漂白剤として','防かび剤として','乳化剤として','pH調整剤として','膨張剤として','香料として','調味料として','酸味料として','強化剤として','製造用剤として',''].includes((ing as IngredientRow).additiveReason ?? '')))) && (
+                    <input type="text"
+                      value={(ing as IngredientRow).additiveReason === 'その他' ? '' : (ing as IngredientRow).additiveReason ?? ''}
+                      onChange={e => updateIngredient(ing.key, 'additiveReason', e.target.value)}
+                      placeholder="用途名を直接入力（例: 増粘多糖類）"
+                      className="field-input text-xs py-1 w-56 max-w-full"
+                    />
+                  )}
+                </div>
+              )}
             </div>
             </div>
             );

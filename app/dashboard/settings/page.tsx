@@ -4,7 +4,7 @@ import { useSession } from 'next-auth/react';
 import { Loader2, Plus, Store, User, Tag, CheckCircle2, Trash2, AlertTriangle, Edit2, GripVertical, Zap, Printer, KeyRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-interface Shop { id: string; shopName: string; companyName: string|null; representative: string|null; postalCode: string|null; address: string|null; phone: string|null; email: string|null; showPhone: boolean; showRepresentative: boolean; isDefault: boolean; qrUrl: string|null; logoUrl: string|null; logoHeightMm: number; qrSizeMm: number; }
+interface Shop { id: string; shopName: string; companyName: string|null; representative: string|null; postalCode: string|null; address: string|null; phone: string|null; email: string|null; showPhone: boolean; showRepresentative: boolean; isDefault: boolean; qrUrl: string|null; logoUrl: string|null; logoHeightMm: number; qrSizeMm: number; shopNameEn?: string|null; addressEn?: string|null; }
 interface Category { id: string; name: string; sortOrder: number; }
 
 const TABS = [
@@ -296,7 +296,7 @@ function ShopsTab() {
 }
 
 function ShopModal({ shop, saving, onClose, onSave }: { shop:Shop|null; saving:boolean; onClose:()=>void; onSave:(d:Partial<Shop>&{id?:string})=>void; }) {
-  const [form, setForm] = useState({ shopName:shop?.shopName??'', companyName:shop?.companyName??'', representative:shop?.representative??'', postalCode:shop?.postalCode??'', address:shop?.address??'', phone:shop?.phone??'', email:shop?.email??'', showPhone:shop?.showPhone??true, showRepresentative:shop?.showRepresentative??false, qrUrl:(shop as any)?.qrUrl??'', logoUrl:(shop as any)?.logoUrl??"", logoHeightMm:(shop as any)?.logoHeightMm??8, qrSizeMm:(shop as any)?.qrSizeMm??6 });
+  const [form, setForm] = useState({ shopName:shop?.shopName??'', companyName:shop?.companyName??'', representative:shop?.representative??'', postalCode:shop?.postalCode??'', address:shop?.address??'', phone:shop?.phone??'', email:shop?.email??'', showPhone:shop?.showPhone??true, showRepresentative:shop?.showRepresentative??false, qrUrl:(shop as any)?.qrUrl??'', logoUrl:(shop as any)?.logoUrl??"", logoHeightMm:(shop as any)?.logoHeightMm??8, qrSizeMm:(shop as any)?.qrSizeMm??6, shopNameEn:shop?.shopNameEn??'', addressEn:shop?.addressEn??'' });
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-2xl shadow-warm-lg w-full max-w-md flex flex-col max-h-[90vh]">
@@ -313,6 +313,13 @@ function ShopModal({ shop, saving, onClose, onSave }: { shop:Shop|null; saving:b
             <div><label className="field-label">電話番号</label><input type="tel" value={form.phone} onChange={e=>setForm(f=>({...f,phone:e.target.value}))} className="field-input" /></div>
           </div>
           <div><label className="field-label">住所</label><input type="text" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))} className="field-input" /></div>
+          {/* 英語の補助ラベル用（2026-12-13）。未入力なら英語ラベルでも日本語の表記を印字する */}
+          <div className="rounded-xl border border-cream-200 p-3 space-y-3">
+            <p className="text-sm font-medium text-stone-700">英語の補助ラベル用（任意）</p>
+            <div><label className="field-label">店舗名・法人名（英語）</label><input type="text" value={form.shopNameEn} maxLength={200} onChange={e=>setForm(f=>({...f,shopNameEn:e.target.value}))} className="field-input" placeholder="例: Tanaka Bakery Co., Ltd." /></div>
+            <div><label className="field-label">住所（英語）</label><input type="text" value={form.addressEn} onChange={e=>setForm(f=>({...f,addressEn:e.target.value}))} className="field-input" placeholder="例: 1-2-3 Ginza, Chuo-ku, Tokyo" /></div>
+            <p className="field-hint">英語ラベルの製造者欄に使います。未入力の項目は、上の日本語の表記がそのまま印字されます。</p>
+          </div>
           <div><label className="field-label">メールアドレス</label><input type="email" value={form.email} onChange={e=>setForm(f=>({...f,email:e.target.value}))} className="field-input" /></div>
           <div><label className="field-label">QRコード用URL（任意）</label><input type="url" value={(form as any).qrUrl ?? ''} onChange={e=>setForm(f=>({...f,qrUrl:e.target.value}))} className="field-input" placeholder="https://www.instagram.com/yourshop" /><p className="text-xs text-stone-400 mt-1">InstagramやショップのURLを入力するとラベルにQRコードが印刷されます</p></div>
           <div><label className="field-label">QRコードサイズ（mm）</label><input type="number" min="4" max="20" value={(form as any).qrSizeMm ?? 6} onChange={e=>setForm(f=>({...f,qrSizeMm:Number(e.target.value)}))} className="field-input" /><p className="text-xs text-stone-400 mt-1">推奨：6mm以上（小さすぎるとスマホで読み込めない場合があります）</p></div>

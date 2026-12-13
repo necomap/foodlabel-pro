@@ -24,7 +24,11 @@ export async function GET() {
       "showRepresentative",
       "isDefault",
       "qrUrl",
-      "logoUrl"
+      "logoUrl",
+      "logoHeightMm",
+      "qrSizeMm",
+      "shopNameEn",
+      "addressEn"
     FROM shops
     WHERE "userId" = ${session.user.id} AND "isActive" = true
     ORDER BY "isDefault" DESC, "createdAt" ASC
@@ -47,6 +51,9 @@ const shopSchema = z.object({
   logoUrl:            z.string().optional().nullable(),
   logoHeightMm:       z.number().int().min(4).max(20).default(8),
   qrSizeMm:           z.number().int().min(4).max(20).default(6),
+  // 英語の補助ラベル用の店名・住所（任意。2026-12-13）
+  shopNameEn:         z.string().max(200).optional(),
+  addressEn:          z.string().optional(),
 });
 
 export async function POST(request: Request) {
@@ -77,11 +84,13 @@ export async function POST(request: Request) {
         id, "userId", "shopName", "companyName", representative,
         "postalCode", address, phone, email,
         "showPhone", "showRepresentative", "qrUrl", "logoUrl", "logoHeightMm", "qrSizeMm",
+        "shopNameEn", "addressEn",
         "isDefault", "isActive", "createdAt", "updatedAt"
       ) VALUES (
         gen_random_uuid(), ${session.user.id}, ${d.shopName}, ${d.companyName ?? null}, ${d.representative ?? null},
         ${d.postalCode ?? null}, ${d.address ?? null}, ${d.phone ?? null}, ${d.email || null},
         ${d.showPhone}, ${d.showRepresentative}, ${d.qrUrl ?? null}, ${d.logoUrl ?? null}, ${d.logoHeightMm ?? 8}, ${d.qrSizeMm ?? 6},
+        ${d.shopNameEn?.trim() || null}, ${d.addressEn?.trim() || null},
         false, true, NOW(), NOW()
       )
       RETURNING id::text

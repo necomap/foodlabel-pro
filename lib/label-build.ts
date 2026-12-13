@@ -99,6 +99,8 @@ export interface ShopInfo {
   shopName: string; companyName: string; postalCode: string; address: string; phone: string;
   representative: string; email: string; showPhone: boolean; showRepresentative: boolean; showEmail: boolean;
   qrUrl: string | null; logoUrl: string | null; logoHeightMm: number; qrSizeMm: number;
+  // 英語の補助ラベル用（任意。2026-12-13）
+  shopNameEn?: string; addressEn?: string;
 }
 
 /** ラベルの製造者欄に使う店舗情報（指定店舗 → デフォルト店舗 → ユーザー情報の順） */
@@ -124,7 +126,8 @@ export async function resolveShopInfo(userId: string, shopId?: string): Promise<
   if (shopId) {
     const shops = await prisma.$queryRaw`
       SELECT "shopName", "companyName", representative, "postalCode",
-             address, phone, email, "showPhone", "showRepresentative", "showEmail", "qrUrl", "logoUrl", "logoHeightMm", "qrSizeMm"
+             address, phone, email, "showPhone", "showRepresentative", "showEmail", "qrUrl", "logoUrl", "logoHeightMm", "qrSizeMm",
+             "shopNameEn", "addressEn"
       FROM shops
       WHERE id = ${shopId} AND "userId" = ${session.user.id} AND "isActive" = true
       LIMIT 1
@@ -146,13 +149,16 @@ export async function resolveShopInfo(userId: string, shopId?: string): Promise<
         logoUrl:            shop.logoUrl ?? null,
         logoHeightMm:       shop.logoHeightMm ?? 8,
         qrSizeMm:           shop.qrSizeMm ?? 6,
+        shopNameEn:         shop.shopNameEn ?? '',
+        addressEn:          shop.addressEn ?? '',
       };
     }
   } else {
     // デフォルト店舗またはユーザー情報
     const defaultShops = await prisma.$queryRaw`
       SELECT "shopName", "companyName", representative, "postalCode",
-             address, phone, email, "showPhone", "showRepresentative", "showEmail", "qrUrl", "logoUrl", "logoHeightMm", "qrSizeMm"
+             address, phone, email, "showPhone", "showRepresentative", "showEmail", "qrUrl", "logoUrl", "logoHeightMm", "qrSizeMm",
+             "shopNameEn", "addressEn"
       FROM shops
       WHERE "userId" = ${session.user.id} AND "isActive" = true AND "isDefault" = true
       LIMIT 1
@@ -174,6 +180,8 @@ export async function resolveShopInfo(userId: string, shopId?: string): Promise<
         logoUrl:            s.logoUrl ?? null,
         logoHeightMm:       s.logoHeightMm ?? 8,
         qrSizeMm:           s.qrSizeMm ?? 6,
+        shopNameEn:         s.shopNameEn ?? '',
+        addressEn:          s.addressEn ?? '',
       };
     } else {
       const user = await prisma.user.findUnique({ where: { id: session.user.id } });

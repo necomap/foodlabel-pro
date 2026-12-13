@@ -31,6 +31,13 @@ export async function PUT(request: Request, props: Params) {
   const body = await request.json();
   const safeQrUrl   = body.qrUrl   !== undefined ? (isSafeHttpUrl(body.qrUrl)   ? body.qrUrl   : null) : undefined;
   const safeLogoUrl = body.logoUrl !== undefined ? (isSafeHttpUrl(body.logoUrl) ? body.logoUrl : null) : undefined;
+  // 英語の補助ラベル用の店名・住所（2026-12-13）。送られてこなければ今の値のまま（消さない）
+  const toText = (v: unknown, max?: number): string | null => {
+    const t = typeof v === 'string' ? v.trim() : '';
+    return t ? (max ? t.slice(0, max) : t) : null;
+  };
+  const shopNameEn = body.shopNameEn !== undefined ? toText(body.shopNameEn, 200) : (shop.shopNameEn ?? null);
+  const addressEn  = body.addressEn  !== undefined ? toText(body.addressEn)       : (shop.addressEn  ?? null);
   try {
     await prisma.$executeRaw`
       UPDATE shops SET
@@ -47,6 +54,8 @@ export async function PUT(request: Request, props: Params) {
         "logoUrl"            = ${safeLogoUrl ?? null},
         "logoHeightMm"       = ${body.logoHeightMm ?? 8},
         "qrSizeMm"           = ${body.qrSizeMm ?? 6},
+        "shopNameEn"         = ${shopNameEn},
+        "addressEn"          = ${addressEn},
         "updatedAt"          = NOW()
       WHERE id = ${params.id} AND "userId" = ${session.user.id}
     `;

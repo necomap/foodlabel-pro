@@ -129,6 +129,9 @@ model Shop {
   logoUrl            String?
   logoHeightMm       Int      @default(8)
   qrSizeMm           Int      @default(6)
+  // 英語の補助ラベル用（任意。2026-12-13）。未入力なら英語ラベルでも日本語の店名・住所を印字する
+  shopNameEn         String?  @db.VarChar(200)
+  addressEn          String?
   labels             Label[]
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

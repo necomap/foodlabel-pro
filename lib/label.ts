@@ -27,6 +27,8 @@ export function generateLabelContent(
     logoHeightMm?:  number;
     qrSizeMm?:      number;
     email?:         string;
+    shopNameEn?:    string;   // 英語の補助ラベル用（任意。2026-12-13）
+    addressEn?:     string;
     showPhone:      boolean;
     showRepresentative: boolean;
     showEmail:      boolean;
@@ -179,6 +181,7 @@ export function generateLabelContent(
   if (!productEn) enWarnings.push('英語ラベル：商品名の英語が未設定です（レシピ編集の「英語の補助ラベル用」で設定できます）');
   const storageEn = translateStorage(recipe.storageMethod, recipe.storageMethodEn);
   if (!storageEn && recipe.storageMethod) enWarnings.push('英語ラベル：保存方法の英語が未設定です（定型文以外はレシピ編集で入力してください）');
+  if (!shopInfo.shopNameEn?.trim() || (jaContent.address && !shopInfo.addressEn?.trim())) enWarnings.push('英語ラベル：店舗名または住所の英語が未設定のため、日本語のまま表示しています（設定 → 店舗の編集で入力できます）');
   if (en.missing.length) enWarnings.push(`英語ラベル：英語名が未設定の原材料があります（${en.missing.join('・')}）。食材マスタの「英語名」で設定できます`);
   // 注意書き（コメント・品質管理事項）: 決まり文句なら英訳、訳せない文があれば日本語のまま表示して知らせる（2026-11-03）
   const commentEn = translateNote(jaContent.comment);
@@ -199,6 +202,9 @@ export function generateLabelContent(
     comment:         commentEn.text ?? jaContent.comment,
     qualityControl:  qualityEn.text ?? jaContent.qualityControl,
     nutritionPerUnit: { ...jaContent.nutritionPerUnit, label: `per ${contentEn}` },
+    // 製造者欄：店舗設定で英語表記が入力されていればそれを使い、未入力なら日本語のまま（2026-12-13）
+    manufacturerName: shopInfo.shopNameEn?.trim() || jaContent.manufacturerName,
+    address:          shopInfo.addressEn?.trim()  || jaContent.address,
     warnings:        [...jaContent.warnings, ...enWarnings],
   };
 }

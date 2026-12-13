@@ -384,7 +384,7 @@ export default function RecipesPage() {
             <input type="text" value={searchInput} onChange={e=>setSearchInput(e.target.value)}
               onCompositionStart={() => setIsComposing(true)}
               onCompositionEnd={e => { setIsComposing(false); setSearchInput(e.currentTarget.value); }}
-              className="field-input pl-10" placeholder="レシピ名で検索..." />
+              className="field-input pl-10" placeholder="レシピ名・バリエーション名で検索..." />
           </div>
           <div className="relative w-full sm:w-44">
             <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />

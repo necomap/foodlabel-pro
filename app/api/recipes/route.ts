@@ -30,7 +30,11 @@ export async function GET(request: Request) {
   const where = {
     userId:   session.user.id,
     isActive: hiddenOnly ? false : (activeOnly ? true : undefined),
-    ...(search     && { name: { contains: search, mode: 'insensitive' as const } }),
+    // 2026-12-13: バリエーション名でも検索できるように（例：バリエーション名に「ギフト」と入れたレシピをまとめて探す）
+    ...(search     && { OR: [
+      { name:          { contains: search, mode: 'insensitive' as const } },
+      { variationName: { contains: search, mode: 'insensitive' as const } },
+    ] }),
     ...(categoryId && { categoryId }),
   };
 

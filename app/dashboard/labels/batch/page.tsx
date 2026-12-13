@@ -6,13 +6,14 @@
 // - 印刷設定（用紙・フォント・表示項目・言語など）はラベル印刷画面で最後に使った設定をそのまま使う（lib/label-settings.ts）
 // - A4シールは空きなく続けて詰める。ラベルプリンターは順番に連続出力。b-PAC印刷にも対応
 // - 「レシピと枚数」をセットとして名前を付けて保存・呼び出しできる（DB保存。期限日は呼び出し時に再計算）
+// - 2026-12-13：各行にレシピ編集画面へのリンク（新しいタブ）。「レシピを追加」をレシピ名で検索して追加する形に変更
 // ============================================================
 'use client';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ChevronLeft, ChevronUp, ChevronDown, Trash2, Printer, Eye, Loader2, AlertTriangle, Settings, Save, FolderOpen, Plus, Usb, RotateCcw, Info } from 'lucide-react';
+import { ChevronLeft, ChevronUp, ChevronDown, Trash2, Printer, Eye, Loader2, AlertTriangle, Settings, Save, FolderOpen, Plus, Usb, RotateCcw, Info, Pencil, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { LabelContent } from '@/types';
 import { loadStoredLabelSettings, type StoredLabelSettings } from '@/lib/label-settings';
@@ -58,7 +59,7 @@ function BatchLabelInner() {
   const [rows, setRows] = useState<Row[]>([]);
   const [mfgDate, setMfgDate] = useState('');
   const [settings, setSettings] = useState<StoredLabelSettings | null>(null);
-  const [addId, setAddId] = useState('');
+  const [addQuery, setAddQuery] = useState('');
 
   const [sets, setSets] = useState<PrintSet[]>([]);
   const [selectedSetId, setSelectedSetId] = useState('');
@@ -187,11 +188,10 @@ function BatchLabelInner() {
     });
     invalidate();
   };
-  const addRow = () => {
-    if (!addId) return;
-    if (rows.some(r => r.recipeId === addId)) { toast.error('すでに追加されています'); return; }
-    setRows(prev => [...prev, { key: newKey(), recipeId: addId, count: '1', expiryDate: defaultExpiry(addId, mfgDate), expiryEdited: false }]);
-    setAddId('');
+  const addRow = (id: string) => {
+    if (!id) return;
+    if (rows.some(r => r.recipeId === id)) { toast.error('すでに追加されています'); return; }
+    setRows(prev => [...prev, { key: newKey(), recipeId: id, count: '1', expiryDate: defaultExpiry(id, mfgDate), expiryEdited: false }]);
     invalidate();
   };
   // 製造日を変えたら、手で書き換えていない行の期限日を計算し直す
@@ -325,6 +325,13 @@ function BatchLabelInner() {
   const bpacAvailable = settings?.deviceType === 'LABEL_PRINTER' && settings.payload.language !== 'en';
   const remainingFree = printStats && !printStats.isPremium ? Math.max(0, printStats.limit - printStats.used) : null;
   const usedRecipeIds = new Set(rows.map(r => r.recipeId));
+  // 「レシピを追加」の検索候補（入力があるときだけ。最大20件）。ひらがな/カタカナ・大文字小文字・全角半角の違いは無視
+  const normalizeName = (v: string) => v.normalize('NFKC').toLowerCase()
+    .replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/\s+/g, '');
+  const addQ = normalizeName(addQuery);
+  const addMatched = addQ && recipes ? recipes.filter(r => !usedRecipeIds.has(r.id) && normalizeName(r.name).includes(addQ)) : null;
+  const addCandidates = addMatched ? addMatched.slice(0, 20) : null;
+  const addCandidatesMore = addMatched ? Math.max(0, addMatched.length - 20) : 0;
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -416,7 +423,14 @@ function BatchLabelInner() {
                         </div>
                       </td>
                       <td className="py-2 pr-2">
-                        <p className="font-medium text-stone-800">{rec?.name ?? '（不明なレシピ）'}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-medium text-stone-800">{rec?.name ?? '（不明なレシピ）'}</p>
+                          {rec && (
+                            <Link href={`/dashboard/recipes/${rec.id}`} target="_blank" rel="noopener"
+                              className="p-1 rounded hover:bg-cream-100 text-stone-400 hover:text-brand-600 flex-shrink-0"
+                              title="レシピを編集（新しいタブで開きます）" aria-label="レシピを編集"><Pencil className="w-3.5 h-3.5" /></Link>
+                          )}
+                        </div>
                         <p className="text-xs text-stone-400">{typeLabel}{rec?.shelfLifeDays != null ? `：製造日から${rec.shelfLifeDays}日` : '：日数未設定'}</p>
                       </td>
                       <td className="py-2 pr-2">
@@ -447,12 +461,26 @@ function BatchLabelInner() {
         )}
 
         {recipes && recipes.length > 0 && (
-          <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-cream-100">
-            <select value={addId} onChange={e => setAddId(e.target.value)} className="field-select sm:w-80">
-              <option value="">レシピを追加…</option>
-              {recipes.filter(r => !usedRecipeIds.has(r.id)).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-            </select>
-            <button onClick={addRow} disabled={!addId} className="btn-secondary text-sm disabled:opacity-50 flex items-center gap-1"><Plus className="w-4 h-4" />追加</button>
+          <div className="pt-2 border-t border-cream-100 space-y-2">
+            <div className="relative sm:w-80">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input type="text" value={addQuery} onChange={e => setAddQuery(e.target.value)}
+                placeholder="レシピ名で検索して追加…" className="field-input pl-9" />
+            </div>
+            {addCandidates !== null && (
+              addCandidates.length === 0 ? (
+                <p className="text-xs text-stone-400">該当するレシピがありません（追加済みのレシピは出ません）</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {addCandidates.map(r => (
+                    <button key={r.id} onClick={() => addRow(r.id)} className="btn-secondary text-sm flex items-center gap-1">
+                      <Plus className="w-4 h-4" />{r.name}
+                    </button>
+                  ))}
+                  {addCandidatesMore > 0 && <span className="text-xs text-stone-400 self-center">ほか{addCandidatesMore}件（もう少し詳しく入力してください）</span>}
+                </div>
+              )
+            )}
           </div>
         )}
 

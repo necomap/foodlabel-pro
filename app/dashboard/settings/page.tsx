@@ -191,6 +191,9 @@ function ProfileTab() {
         <input type="text" value={profile.bpacTemplatePath} onChange={e=>setProfile(p=>({...p,bpacTemplatePath:e.target.value}))} className="field-input font-mono text-sm"
           placeholder={'例: F:\\My Labels\\食品表示ラベル62mm.lbx'} />
         <p className="field-hint">このPC上の絶対パスです。他のPCでb-PAC印刷を使う場合は、そのPC側でこの設定を入力し直してください。</p>
+        <p className="field-hint">
+          テンプレートが無い場合は、<a href="/templates/FoodLabelPro_sample_62mm.lbx" download className="text-brand-600 underline">サンプルテンプレート（62mm幅）</a>をダウンロードし、PC上に保存してそのパスを入力してください（使い方はヘルプの「b-PAC印刷」を参照）。
+        </p>
       </div>
 
       <h2 className="section-title flex items-center gap-2"><KeyRound className="w-4 h-4 text-stone-500" />在庫アプリ（Lucke Inventory）連携用APIキー</h2>

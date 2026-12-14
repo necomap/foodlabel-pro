@@ -227,6 +227,15 @@ export async function GET(_req: Request, props: Params) {
           isPrimaryIngredient:    ing.isPrimaryIngredient,
           // 表示チェック用（2026-10-22）: 食材マスタのアレルゲンと複合原材料の内訳
           masterAllergens:        ing.ingredientId ? (ing.ingredient?.allergens ?? []) : null,
+          // 2026-12-15: 材料ごとのアレルゲン欄用。保存時のスナップショット（allergenOverride）は食材マスタの
+          // アレルゲンだけで、複合原材料の内訳から判定した分が入っていなかったため、ラベルと同じ判定で毎回計算する
+          allergensLive: collectRecipeAllergens([{
+            allergens:         ing.ingredient?.allergens ?? [],
+            allergenOverride:  ing.allergenOverride,
+            ingredientName:    resolveGenericName(ing) || ing.ingredient?.name || ing.ingredientNameOverride || '',
+            hasIngredientLink: !!ing.ingredientId,
+            compositeText:     [compositeOf(ing).compositeIngredients, compositeOf(ing).compositeAdditives].filter(Boolean).join('、'),
+          }]).all,
           masterName:             ing.ingredient?.name ?? null,
           compositeIngredients:   compositeOf(ing).compositeIngredients,
           nutritionUnconfirmed,

@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Plus, Search, Filter, AlertTriangle, ChevronRight, Flame, Tag, TrendingUp, RefreshCw, Package, Printer, EyeOff, Eye, CheckSquare, Square, ClipboardList, Sparkles, Tags, ShieldAlert, FileText, FolderOpen } from 'lucide-react';
+import { Plus, Search, Filter, AlertTriangle, ChevronRight, Flame, Tag, TrendingUp, RefreshCw, Package, Printer, EyeOff, Eye, CheckSquare, Square, ClipboardList, Sparkles, Tags, ShieldAlert, FileText, FolderOpen, MoreHorizontal, ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import SampleRecipePicker from '@/components/recipe/SampleRecipePicker';
 
@@ -85,6 +85,17 @@ export default function RecipesPage() {
   // 複数選択
   const [selected,   setSelected]   = useState<Set<string>>(new Set());
   const [selectMode, setSelectMode] = useState(false);
+  // 2026-12-13: 「その他のメニュー」の開閉。メニューの外をクリック・Escキーで閉じる
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDown = (e: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMoreMenuOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [moreMenuOpen]);
   // 何のために選択しているか（2026-11: ボタンが並んで押し間違えやすかったため、選んだ目的のボタンだけ出す）
   const [selectPurpose, setSelectPurpose] = useState<'labels' | 'sheet' | 'spec' | 'pop' | 'hide'>('labels');
   const startSelect = (p: 'labels' | 'sheet' | 'spec' | 'pop' | 'hide') => { setSelectPurpose(p); setSelectMode(true); };
@@ -280,36 +291,51 @@ export default function RecipesPage() {
                   <button onClick={() => startSelect('labels')} className="btn-secondary flex items-center gap-2 text-sm">
                     <Tags className="w-4 h-4" />ラベルをまとめて印刷
                   </button>
-                  <button onClick={() => startSelect('sheet')} className="btn-secondary flex items-center gap-2 text-sm">
-                    <Printer className="w-4 h-4" />レシピ表を印刷
-                  </button>
-                  {/* 2026-11新設: 選んだレシピの商品規格書（1件1ページ） */}
-                  <button onClick={() => startSelect('spec')} className="btn-secondary flex items-center gap-2 text-sm">
-                    <FileText className="w-4 h-4" />商品規格書
-                  </button>
-                  {/* 2026-11新設: 選んだレシピのPOP・プライスカード */}
-                  <button onClick={() => startSelect('pop')} className="btn-secondary flex items-center gap-2 text-sm">
-                    <Tag className="w-4 h-4" />POP・値札
-                  </button>
-                  {/* 2026-11新設: 表示中の全レシピ×28品目のアレルゲン一覧表（店頭掲示用） */}
-                  <Link href="/dashboard/allergen-table" className="btn-secondary flex items-center gap-2 text-sm">
-                    <ShieldAlert className="w-4 h-4" />アレルゲン一覧表
-                  </Link>
-                  {/* 2026-08新設: レシピをチェックボックスで選択して一括非表示にする
-                      （Pro限定機能。レシピ件数が多いプロプランのユーザー向け） */}
-                  {isProOrAdmin && (
-                    <button onClick={() => startSelect('hide')} className="btn-secondary flex items-center gap-2 text-sm">
-                      <EyeOff className="w-4 h-4" />選択して非表示にする
+                  {/* 2026-12-13: あまり使わないボタンは「その他のメニュー」にまとめる（ボタンが並びすぎてわかりにくいため） */}
+                  <div className="relative" ref={moreMenuRef}>
+                    <button onClick={() => setMoreMenuOpen(v => !v)} aria-expanded={moreMenuOpen}
+                      className="btn-secondary flex items-center gap-2 text-sm">
+                      <MoreHorizontal className="w-4 h-4" />その他のメニュー<ChevronDown className={`w-4 h-4 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
                     </button>
-                  )}
-                  {/* 2026-08新設: 非表示レシピも含めた全レシピを一括で保健所提出用に印刷する
-                      （Pro限定機能。プランを問わずボタン自体は表示し、非対象プランの場合は
-                      遷移先の印刷画面側でアップグレード案内を表示する） */}
-                  <Link href="/dashboard/recipes/print?all=1" className="btn-secondary flex items-center gap-2 text-sm">
-                    <ClipboardList className="w-4 h-4" />
-                    全レシピを保健所提出用に印刷
-                    <span className="badge bg-brand-100 text-brand-700 text-[10px]">Pro</span>
-                  </Link>
+                    {moreMenuOpen && (
+                      <div className="absolute right-0 sm:left-0 sm:right-auto mt-1 z-30 w-72 bg-white border border-cream-200 rounded-xl shadow-lg py-1 text-sm">
+                        <button onClick={() => { setMoreMenuOpen(false); startSelect('sheet'); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                          <Printer className="w-4 h-4 text-stone-400" />レシピ表を印刷
+                        </button>
+                        {/* 2026-11新設: 選んだレシピの商品規格書（1件1ページ） */}
+                        <button onClick={() => { setMoreMenuOpen(false); startSelect('spec'); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                          <FileText className="w-4 h-4 text-stone-400" />商品規格書
+                        </button>
+                        {/* 2026-11新設: 選んだレシピのPOP・プライスカード */}
+                        <button onClick={() => { setMoreMenuOpen(false); startSelect('pop'); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                          <Tag className="w-4 h-4 text-stone-400" />POP・値札
+                        </button>
+                        {/* 2026-11新設: 表示中の全レシピ×28品目のアレルゲン一覧表（店頭掲示用） */}
+                        <Link href="/dashboard/allergen-table" onClick={() => setMoreMenuOpen(false)} className="w-full flex items-center gap-2 px-4 py-2.5 text-stone-700 hover:bg-cream-50">
+                          <ShieldAlert className="w-4 h-4 text-stone-400" />アレルゲン一覧表
+                        </Link>
+                        {/* 2026-08新設: 非表示レシピも含めた全レシピを一括で保健所提出用に印刷する
+                            （Pro限定機能。プランを問わず表示し、非対象プランの場合は遷移先の印刷画面側でアップグレード案内を表示する） */}
+                        <Link href="/dashboard/recipes/print?all=1" onClick={() => setMoreMenuOpen(false)} className="w-full flex items-center gap-2 px-4 py-2.5 text-stone-700 hover:bg-cream-50">
+                          <ClipboardList className="w-4 h-4 text-stone-400" />全レシピを保健所提出用に印刷
+                          <span className="badge bg-brand-100 text-brand-700 text-[10px]">Pro</span>
+                        </Link>
+                        <div className="my-1 border-t border-cream-100" />
+                        <button onClick={() => { setMoreMenuOpen(false); setShowSamples(true); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                          <Sparkles className="w-4 h-4 text-stone-400" />サンプルから追加
+                        </button>
+                        {/* 2026-08新設: レシピをチェックボックスで選択して一括非表示にする（Pro限定機能） */}
+                        {isProOrAdmin && (
+                          <button onClick={() => { setMoreMenuOpen(false); startSelect('hide'); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                            <EyeOff className="w-4 h-4 text-stone-400" />選択して非表示にする
+                          </button>
+                        )}
+                        <button onClick={() => { setMoreMenuOpen(false); setShowHidden(true); setPage(1); clearSelection(); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
+                          <Eye className="w-4 h-4 text-stone-400" />非表示レシピを見る
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : (
                 <>
@@ -359,9 +385,6 @@ export default function RecipesPage() {
                   </button>
                 </>
               )}
-              <button onClick={() => setShowSamples(true)} className="btn-secondary flex items-center gap-2 text-sm">
-                <Sparkles className="w-4 h-4" />サンプルから追加
-              </button>
               <Link href="/dashboard/recipes/new" className="btn-primary flex items-center gap-2">
                 <Plus className="w-4 h-4" />新規作成
               </Link>
@@ -374,11 +397,13 @@ export default function RecipesPage() {
               {deletingHidden ? '削除中...' : '非表示レシピを全て完全に削除'}
             </button>
           )}
-          <button onClick={() => { setShowHidden(!showHidden); setPage(1); clearSelection(); }}
-            className={`btn-secondary flex items-center gap-2 text-sm ${showHidden ? 'bg-amber-100 border-amber-300 text-amber-700' : ''}`}>
-            {showHidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-            {showHidden ? '通常表示に戻る' : '非表示レシピ'}
+          {/* 2026-12-13: 「非表示レシピ」は「その他のメニュー」へ移動。非表示レシピを表示中だけ「通常表示に戻る」を出す */}
+          {showHidden && (
+          <button onClick={() => { setShowHidden(false); setPage(1); clearSelection(); }}
+            className="btn-secondary flex items-center gap-2 text-sm bg-amber-100 border-amber-300 text-amber-700">
+            <Eye className="w-4 h-4" />通常表示に戻る
           </button>
+          )}
         </div>
       </div>
 

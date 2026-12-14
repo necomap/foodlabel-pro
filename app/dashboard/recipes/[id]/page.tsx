@@ -635,7 +635,7 @@ export default function RecipeDetailPage() {
                 </td>
                 <td className="hidden sm:table-cell">
                   <div className="flex flex-wrap gap-1">
-                    {ing.allergenOverride?.map(a => (
+                    {((ing as any).allergensLive ?? ing.allergenOverride)?.map((a: string) => (
                       <span key={a} className={`badge text-[10px] ${REQUIRED_ALLERGENS.includes(a) ? 'badge-red' : 'badge-yellow'}`}>{a}</span>
                     ))}
                   </div>

@@ -7,6 +7,7 @@
 // app/api/user/external-api-key/route.tsが発行したキーを検証し、そのキーの持ち主の
 // レシピだけを返すようにする。
 //
+// 2026-12-15: 材料ごとに allergens を追加（項目の追加のみ。既存の呼び出し側には影響なし）。
 // レスポンス形式は旧実装（在庫アプリ側の直接DB接続コード）と互換性を持たせ、
 // 在庫アプリのフロント側（app/production/page.tsx）の表示コードは変更不要にしてある。
 import { NextResponse } from 'next/server';
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
       ingredients: {
         select: {
           id: true, ingredientId: true, amount: true, unit: true, ingredientNameOverride: true,
-          ingredient: { select: { name: true } },
+          ingredient: { select: { name: true, allergens: true } },
         },
       },
     },
@@ -54,6 +55,9 @@ export async function GET(request: Request) {
       name:         ing.ingredient?.name || ing.ingredientNameOverride || '（材料名未設定）',
       amount:       Number(ing.amount),
       unit:         ing.unit,
+      // 2026-12-15追加: 食材マスタのアレルゲン（品目名の配列）。在庫アプリの「FoodLabel材料の登録」で、
+      // 在庫アプリに無い材料を登録するときに一緒に入れる。食材マスタに紐づかない材料は空配列。
+      allergens:    ing.ingredient?.allergens ?? [],
     })),
   }));
 

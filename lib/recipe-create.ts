@@ -10,6 +10,7 @@ import { prisma } from '@/lib/db';
 import { calcNutritionForAmount, sumNutrition, calcPerUnit, calcCostRate, toGrams, resolveIngredientNutritionPer100g } from '@/lib/nutrition';
 import { detectAllergens } from '@/lib/allergen';
 import type { NutritionValues } from '@/types';
+import { sanitizeVariants } from '@/lib/storage-pattern';
 
 export const ingredientSchema = z.object({
   ingredientId:           z.string().optional(),
@@ -43,6 +44,8 @@ export const recipeSchema = z.object({
   storageMethod:    z.string().optional(),
   nameEn:           z.string().max(200).optional(),
   storageMethodEn:  z.string().optional(),
+  // 2026-12-16: 保存パターンごとの上書き（中身は lib/storage-pattern.ts の sanitizeVariants で整える）
+  storageVariants:  z.array(z.any()).optional(),
   popPoint:         z.string().max(100).optional(),
   barcode:           z.string().optional(),
   notes:            z.string().optional(),
@@ -160,6 +163,7 @@ export async function createRecipeRecord(userId: string, data: RecipeCreateInput
         storageMethod:  data.storageMethod,
         nameEn:          data.nameEn || null,
         storageMethodEn: data.storageMethodEn || null,
+        ...(data.storageVariants ? { storageVariants: sanitizeVariants(data.storageVariants) as any } : {}),
         popPoint:        data.popPoint?.trim() || null,
         notes:          data.notes,
           barcode:            data.barcode ?? null,

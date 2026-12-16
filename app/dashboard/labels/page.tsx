@@ -11,6 +11,7 @@ import type { LabelTemplateConfig, LabelContent } from '@/types';
 import { printFoodLabel } from '@/lib/bpac-print';
 import { printHtmlDocument } from '@/lib/print-html';
 import PrintGuide from '@/components/label/PrintGuide';
+import { resolveStoragePattern, type StoragePreset, type StorageVariant, type StorageBase } from '@/lib/storage-pattern';
 
 interface RecipeOption { id: string; name: string; variationName?: string | null; shelfLifeDays: number | null; shelfLifeType: string; contentAmount: string | null; }
 interface ShopOption   { id: string; shopName: string; isDefault: boolean; }
@@ -192,6 +193,10 @@ export default function LabelsPage() {
 
   // レシピ内容確認パネル（編集画面に飛ばずにその場で確認する用）
   const [recipeDetail,        setRecipeDetail]        = useState<any>(null);
+  // 保存パターン（2026-12-16）: ''＝標準。選ぶと保存方法・印字コメント・期限の種類と日数を切り替える（lib/storage-pattern.ts）
+  const [storagePresets,   setStoragePresets]   = useState<StoragePreset[]>([]);
+  const [storagePatternId, setStoragePatternId] = useState('');
+  const [recipeStorage,    setRecipeStorage]    = useState<{ recipeId: string; base: StorageBase; variants: StorageVariant[] } | null>(null);
   const [showRecipeDetail,    setShowRecipeDetail]    = useState(false);
   const [loadingRecipeDetail, setLoadingRecipeDetail] = useState(false);
   const [editingGenericFor,   setEditingGenericFor]   = useState<string | null>(null);
@@ -484,9 +489,33 @@ export default function LabelsPage() {
 
 
 
+  // 保存パターン：共通パターンの一覧
+  useEffect(() => {
+    fetch('/api/storage-presets').then(r => r.json()).then(d => { if (d.success) setStoragePresets(d.data.presets ?? []); }).catch(() => {});
+  }, []);
+  // 保存パターン：選んだレシピの標準の値と上書き
+  useEffect(() => {
+    setRecipeStorage(null);
+    if (!recipeId || storagePresets.length === 0) return;
+    let cancelled = false;
+    fetch(`/api/storage-presets?recipeIds=${encodeURIComponent(recipeId)}`).then(r => r.json()).then(d => {
+      const rs = d.success ? d.data.recipes?.[recipeId] : null;
+      if (!cancelled && rs) setRecipeStorage({ recipeId, base: rs.base, variants: rs.variants ?? [] });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [recipeId, storagePresets.length]);
+  const resolvedStorage = (storagePatternId && recipeStorage && recipeStorage.recipeId === recipeId)
+    ? resolveStoragePattern(recipeStorage.base, storagePresets, recipeStorage.variants, storagePatternId) : null;
+  // パターンを選んだ／レシピを変えたら、期限の日数をそのパターンの日数にする（手入力で上書き可）
+  useEffect(() => {
+    if (!storagePatternId) return;
+    if (resolvedStorage?.shelfLifeDays != null) setShelfOverride(String(resolvedStorage.shelfLifeDays));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storagePatternId, recipeStorage]);
+
   useEffect(() => {
     const r = recipes.find(r => r.id === recipeId);
-    if (r?.shelfLifeDays != null) setShelfOverride(String(r.shelfLifeDays));
+    if (r?.shelfLifeDays != null && !storagePatternId) setShelfOverride(String(r.shelfLifeDays));
     // レシピを切り替えたら確認パネルは閉じる（古い内容の誤表示防止）
     setShowRecipeDetail(false);
     setRecipeDetail(null);
@@ -521,6 +550,7 @@ export default function LabelsPage() {
         shopId: shopId || undefined,
         manufactureDate: mfgDate,
         shelfLifeDays: shelfOverride ? parseInt(shelfOverride) : undefined,
+        storagePatternId: storagePatternId || undefined,
         printCount: 1,  // プレビューは1枚固定
         isPreview: true, // カウントしない
         fontSizePt: fs,
@@ -606,6 +636,7 @@ export default function LabelsPage() {
         shopId: shopId || undefined,
         manufactureDate: mfgDate,
         shelfLifeDays:   shelfOverride ? parseInt(shelfOverride) : undefined,
+        storagePatternId: storagePatternId || undefined,
         printCount:      parseInt(printCount) || 1,
         fontSizePt:      fs,
         fontFamily,
@@ -875,6 +906,31 @@ export default function LabelsPage() {
               <label className="field-label">製造日</label>
               <input type="date" value={mfgDate} onChange={e => setMfgDate(e.target.value)} className="field-input" />
             </div>
+            {storagePresets.length > 0 && (
+              <div>
+                <label className="field-label">保存パターン</label>
+                <select value={storagePatternId}
+                  onChange={e => {
+                    const v = e.target.value;
+                    setStoragePatternId(v);
+                    // 標準に戻したらレシピの日数に戻す
+                    if (!v) { const r = recipes.find(x => x.id === recipeId); setShelfOverride(r?.shelfLifeDays != null ? String(r.shelfLifeDays) : ''); }
+                  }}
+                  className="field-select">
+                  <option value="">標準（レシピの保存方法・期限）</option>
+                  {storagePresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                {resolvedStorage && (
+                  <div className="mt-1 text-xs text-stone-600 bg-sky-50 border border-sky-100 rounded-lg p-2 space-y-0.5">
+                    <p>保存方法：{resolvedStorage.storageMethod || '（未設定）'}</p>
+                    <p>{resolvedStorage.shelfLifeType === 'USE_BY' ? '消費期限' : '賞味期限'}：製造日から{resolvedStorage.shelfLifeDays ?? '（未設定）'}日</p>
+                    {resolvedStorage.printComment && <p>印字コメント：{resolvedStorage.printComment}</p>}
+                    {resolvedStorage.daysFromStandard && <p className="text-amber-700">このパターンには期限の日数が無いため、標準の日数を入れています。レシピ編集画面の「保存パターンごとの設定」で日数を入力できます。</p>}
+                  </div>
+                )}
+                {storagePatternId && !recipeId && <p className="field-hint">レシピを選ぶと内容を表示します</p>}
+              </div>
+            )}
             <div>
               <label className="field-label">賞味/消費期限（日数）</label>
               <input type="text" inputMode="numeric" pattern="[0-9]*" value={shelfOverride} onChange={e => setShelfOverride(e.target.value)}

@@ -16,6 +16,8 @@ const MAX_SETS = 50;
 const setItemsSchema = z.array(z.object({
   recipeId: z.string().min(1),
   count:    z.number().int().min(1).max(999),
+  // 2026-12-16: 保存パターン（空・未指定＝標準）。呼び出したときに期限日をこのパターンの日数で計算し直す
+  storagePatternId: z.string().max(64).optional(),
 })).min(1, 'レシピが1件もありません').max(100);
 
 const createSchema = z.object({

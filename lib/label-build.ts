@@ -14,12 +14,16 @@ import { computeLiveRecipeNutrition, calcPerUnit, roundForDisplay } from '@/lib/
 import { computeLabelHash } from '@/lib/label-check';
 import { getGenericNameOverrides, getCompositeOverrides, resolveComposite, getNameEnOverrides, type CompositeOverride } from '@/lib/generic-name-overrides';
 import type { RecipeDetail, LabelConfig, LabelContent, BakingStep } from '@/types';
+import { sanitizePresets, sanitizeVariants, resolveStoragePattern } from '@/lib/storage-pattern';
 
 export const labelConfigSchema = z.object({
   recipeId:        z.string(),
   shopId:          z.string().optional(),
   manufactureDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   shelfLifeDays:   z.number().int().min(0).optional(),
+  // 2026-12-16: 保存パターン（空・未指定＝標準）。保存方法・印字コメント・期限の種類と日数を切り替える（lib/storage-pattern.ts）。
+  // 期限の日数は shelfLifeDays（画面の手入力）があればそちらを優先する。
+  storagePatternId: z.string().max(64).optional(),
   printCount:      z.number().int().positive().default(1),
   fontSizePt:      z.number().min(6).max(12).default(8),
   // ラベル本文に使う日本語フォント。選べる値は lib/label.ts の FONT_FAMILY_OPTIONS 参照
@@ -466,6 +470,30 @@ export async function buildRecipeLabel(
     }),
     steps: recipe.steps.map(s => s.instruction),
   };
+
+  // 保存パターン（2026-12-16）: 選ばれていれば保存方法・印字コメント・期限の種類と日数を差し替える。
+  // 下の「表示内容の確認記録」は、これまでどおり標準（recipe本体）の内容で判定する。
+  if (config.storagePatternId) {
+    const userRow = await prisma.user.findUnique({ where: { id: userId }, select: { storagePresets: true } });
+    const resolved = resolveStoragePattern(
+      { storageMethod: recipe.storageMethod, storageMethodEn: (recipe as any).storageMethodEn ?? null, printComment: recipe.printComment, shelfLifeType: recipe.shelfLifeType, shelfLifeDays: recipe.shelfLifeDays },
+      sanitizePresets(userRow?.storagePresets),
+      sanitizeVariants((recipe as any).storageVariants),
+      config.storagePatternId,
+    );
+    if (!resolved.found) {
+      warnings.push('選んだ保存パターンが見つからないため（設定画面で削除された可能性があります）、標準の保存方法・期限で作成しました');
+    } else {
+      recipeDetail.storageMethod = resolved.storageMethod;
+      (recipeDetail as any).storageMethodEn = resolved.storageMethodEn;
+      recipeDetail.printComment = resolved.printComment;
+      recipeDetail.shelfLifeType = resolved.shelfLifeType;
+      recipeDetail.shelfLifeDays = resolved.shelfLifeDays;
+      if (resolved.daysFromStandard && config.shelfLifeDays == null) {
+        warnings.push(`保存パターン「${resolved.patternName}」に期限の日数が設定されていないため、標準の日数（${recipe.shelfLifeDays ?? '未設定'}日）で印刷します`);
+      }
+    }
+  }
 
   // 表示内容の確認記録（2026-10-22）: 確認後に表示内容が変わっていれば警告する（日本語ラベルのみ）
   if ((config as any).language !== 'en') {

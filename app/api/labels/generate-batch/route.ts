@@ -25,13 +25,15 @@ const MAX_RECIPES = 100;
 const MAX_TOTAL_LABELS = 1000;
 
 const batchSchema = labelConfigSchema
-  .omit({ recipeId: true, printCount: true, shelfLifeDays: true, lots: true })
+  .omit({ recipeId: true, printCount: true, shelfLifeDays: true, lots: true, storagePatternId: true })
   .extend({
     isPreview: z.boolean().optional(),
     items: z.array(z.object({
       recipeId:   z.string().min(1),
       count:      z.number().int().min(1, '枚数は1以上にしてください').max(999),
       expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '期限日の形式が正しくありません'),
+      // 2026-12-16: 保存パターン（空・未指定＝標準）。期限日は画面側でパターンの日数から計算して送ってくる
+      storagePatternId: z.string().max(64).optional(),
     })).min(1, 'レシピを1件以上選んでください').max(MAX_RECIPES, `一度に印刷できるのは${MAX_RECIPES}レシピまでです`),
   });
 
@@ -101,6 +103,7 @@ export async function POST(request: Request) {
       recipeId:      it.recipeId,
       printCount:    it.count,
       shelfLifeDays: diffDays(common.manufactureDate, it.expiryDate),
+      storagePatternId: it.storagePatternId || undefined,
       deductStock:   false,
     };
     const r = await buildRecipeLabel(session.user.id, config, shopInfo);

@@ -14,6 +14,11 @@ import {
   Flame, FlaskConical, Thermometer,
 } from 'lucide-react';
 import type { BakingStep, RecipeDetail } from '@/types';
+import { sanitizeVariants, type StoragePreset } from '@/lib/storage-pattern';
+
+// 保存パターンごとの上書き（画面の入力値。空欄＝共通パターンの値を使う）2026-12-16
+type VariantInput = { storageMethod: string; storageMethodEn: string; printComment: string; shelfLifeType: ''|'BEST_BEFORE'|'USE_BY'; shelfLifeDays: string };
+const EMPTY_VARIANT: VariantInput = { storageMethod: '', storageMethodEn: '', printComment: '', shelfLifeType: '', shelfLifeDays: '' };
 
 
 // ---- 型 ----
@@ -173,6 +178,11 @@ export default function RecipeForm() {
   const [qualityControl, setQualityControl] = useState('');
   // POP・プライスカードの「おすすめポイント」（2026-11-18）
   const [popPoint, setPopPoint] = useState('');
+  // 保存パターン（2026-12-16）: 設定画面の共通パターンと、このレシピだけの上書き
+  const [storagePresets, setStoragePresets] = useState<StoragePreset[] | null>(null);
+  const [storageVariants, setStorageVariants] = useState<Record<string, VariantInput>>({});
+  const setVariant = (presetId: string, patch: Partial<VariantInput>) =>
+    setStorageVariants(prev => ({ ...prev, [presetId]: { ...(prev[presetId] ?? EMPTY_VARIANT), ...patch } }));
 
   // 材料
   const [focusedKey, setFocusedKey] = useState<string|null>(null);
@@ -195,6 +205,11 @@ export default function RecipeForm() {
   const [calcResult, setCalcResult] = useState<{
     totalCost: number; unitCost: number; costRate: number | null; energyKcal: number;
   } | null>(null);
+
+  // 保存パターン（共通パターン）取得。失敗したときは null のまま（保存時に上書きを送らない＝消さない）
+  useEffect(() => {
+    fetch('/api/storage-presets').then(r => r.json()).then(d => { if (d.success) setStoragePresets(d.data.presets); }).catch(() => {});
+  }, []);
 
   // カテゴリ取得
   useEffect(() => {
@@ -232,6 +247,10 @@ export default function RecipeForm() {
         setPrintComment(r.printComment ?? '');
         setQualityControl(r.qualityControl ?? '');
         setPopPoint((r as any).popPoint ?? '');
+        setStorageVariants(Object.fromEntries(sanitizeVariants((r as any).storageVariants).map(v => [v.presetId, {
+          storageMethod: v.storageMethod ?? '', storageMethodEn: v.storageMethodEn ?? '', printComment: v.printComment ?? '',
+          shelfLifeType: v.shelfLifeType ?? '', shelfLifeDays: v.shelfLifeDays != null ? String(v.shelfLifeDays) : '',
+        }])));
         // bakingConditions: JSON文字列の場合はパース
         let baking = r.bakingConditions;
         if (baking && typeof baking === 'string') {
@@ -398,6 +417,12 @@ export default function RecipeForm() {
         printComment: printComment.trim() || undefined,
         qualityControl: qualityControl.trim() || undefined,
         popPoint: popPoint.trim() || undefined,
+        // 共通パターンを読み込めたときだけ送る（読み込めなかったときは送らず、保存済みの上書きを残す）
+        storageVariants: storagePresets ? storagePresets.map(p => {
+          const v = storageVariants[p.id] ?? EMPTY_VARIANT;
+          return { presetId: p.id, storageMethod: v.storageMethod, storageMethodEn: v.storageMethodEn, printComment: v.printComment,
+            shelfLifeType: v.shelfLifeType || null, shelfLifeDays: v.shelfLifeDays === '' ? null : Number(v.shelfLifeDays) };
+        }) : undefined,
         bakingConditions: showBaking ? bakingSteps : undefined,
         ingredients: validIngs.map((ing, idx) => ({
           ingredientId:           ing.ingredientId || undefined,
@@ -579,6 +604,61 @@ export default function RecipeForm() {
             </div>
           </div>
           <p className="field-hint mt-1">ラベル印刷画面で「English」を選んだときに使います。訪日客向けの補助表示で、日本語の法定表示の代わりにはなりません。</p>
+        </details>
+
+        {/* 保存パターンごとの設定（2026-12-16） */}
+        <details className="border border-cream-200 rounded-xl p-3">
+          <summary className="text-sm font-medium text-stone-700 cursor-pointer">保存パターンごとの設定（冷蔵・冷凍発送など。任意）</summary>
+          {storagePresets === null ? (
+            <p className="text-xs text-stone-400 mt-2">読み込み中…</p>
+          ) : storagePresets.length === 0 ? (
+            <p className="text-sm text-stone-500 mt-2">保存パターンがまだありません。<a href="/dashboard/settings" target="_blank" rel="noopener" className="text-brand-600 underline">設定画面の「保存パターン」</a>で「冷凍発送」などを登録すると、ここでこのレシピだけの日数などを入力できます。</p>
+          ) : (
+            <div className="space-y-3 mt-2">
+              <p className="field-hint">上の保存方法・期限は「標準（焼きたてなど）」として使います。ラベル印刷で保存パターンを選ぶと、ここの値 → 設定画面のパターンの値 → 標準 の順に使います。空欄でかまいません。</p>
+              {storagePresets.map(p => {
+                const v = storageVariants[p.id] ?? EMPTY_VARIANT;
+                const typeName = (t: string | null) => t === 'USE_BY' ? '消費期限' : t === 'BEST_BEFORE' ? '賞味期限' : null;
+                return (
+                  <div key={p.id} className="border border-cream-200 rounded-lg p-3 bg-cream-50 space-y-2">
+                    <p className="text-sm font-medium text-stone-700">{p.name}</p>
+                    <div className="grid sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="field-label">期限の種類</label>
+                        <select value={v.shelfLifeType} onChange={e => setVariant(p.id, { shelfLifeType: e.target.value as VariantInput['shelfLifeType'] })} className="field-select text-sm">
+                          <option value="">{`パターンの値（${typeName(p.shelfLifeType) ?? '標準のまま'}）`}</option>
+                          <option value="BEST_BEFORE">賞味期限</option>
+                          <option value="USE_BY">消費期限</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="field-label">期限の日数</label>
+                        <div className="flex items-center gap-1">
+                          <input type="text" inputMode="numeric" value={v.shelfLifeDays} onChange={e => setVariant(p.id, { shelfLifeDays: e.target.value.replace(/[^0-9]/g, '') })}
+                            className="field-input text-sm" placeholder={p.shelfLifeDays != null ? `パターンの値：${p.shelfLifeDays}` : `標準：${shelfLifeDays || '未設定'}`} />
+                          <span className="text-stone-500 text-sm">日</span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="field-label">保存方法（英語）</label>
+                        <input type="text" value={v.storageMethodEn} onChange={e => setVariant(p.id, { storageMethodEn: e.target.value })} className="field-input text-sm" placeholder={p.storageMethodEn ?? '任意'} />
+                      </div>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="field-label">保存方法</label>
+                        <input type="text" value={v.storageMethod} onChange={e => setVariant(p.id, { storageMethod: e.target.value })} className="field-input text-sm" placeholder={p.storageMethod ?? '標準のまま'} />
+                      </div>
+                      <div>
+                        <label className="field-label">印字コメント</label>
+                        <input type="text" value={v.printComment} onChange={e => setVariant(p.id, { printComment: e.target.value })} className="field-input text-sm" placeholder={p.printComment ?? '標準のまま'} />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </details>
 
         <div>

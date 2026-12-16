@@ -1,7 +1,8 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
-import { Loader2, Plus, Store, User, Tag, CheckCircle2, Trash2, AlertTriangle, Edit2, GripVertical, Zap, Printer, KeyRound } from 'lucide-react';
+import { Loader2, Plus, Store, User, Tag, CheckCircle2, Trash2, AlertTriangle, Edit2, GripVertical, Zap, Printer, KeyRound, Snowflake, ChevronUp, ChevronDown } from 'lucide-react';
+import type { StoragePreset } from '@/lib/storage-pattern';
 import toast from 'react-hot-toast';
 
 interface Shop { id: string; shopName: string; companyName: string|null; representative: string|null; postalCode: string|null; address: string|null; phone: string|null; email: string|null; showPhone: boolean; showRepresentative: boolean; isDefault: boolean; qrUrl: string|null; logoUrl: string|null; logoHeightMm: number; qrSizeMm: number; shopNameEn?: string|null; addressEn?: string|null; }
@@ -11,13 +12,14 @@ const TABS = [
   { id: 'profile',    label: 'プロフィール', icon: User },
   { id: 'shops',      label: '店舗管理',     icon: Store },
   { id: 'categories', label: 'カテゴリ',     icon: Tag },
+  { id: 'storage',    label: '保存パターン', icon: Snowflake },
 ];
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'profile'|'shops'|'categories'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile'|'shops'|'categories'|'storage'>('profile');
   return (
     <div className="animate-fade-in max-w-2xl space-y-5">
-      <div><h1 className="text-2xl font-bold text-stone-800 font-display">設定</h1><p className="text-stone-500 text-sm mt-0.5">アカウント・店舗・カテゴリを管理します</p></div>
+      <div><h1 className="text-2xl font-bold text-stone-800 font-display">設定</h1><p className="text-stone-500 text-sm mt-0.5">アカウント・店舗・カテゴリ・保存パターンを管理します</p></div>
       <div className="flex bg-cream-200 rounded-xl p-1 w-fit flex-wrap gap-1">
         {TABS.map(t => { const Icon = t.icon; return (
           <button key={t.id} onClick={() => setActiveTab(t.id as typeof activeTab)}
@@ -29,6 +31,7 @@ export default function SettingsPage() {
       {activeTab === 'profile'    && <ProfileTab />}
       {activeTab === 'shops'      && <ShopsTab />}
       {activeTab === 'categories' && <CategoriesTab />}
+      {activeTab === 'storage'    && <StoragePresetsTab />}
     </div>
   );
 }
@@ -449,6 +452,121 @@ function CategoriesTab() {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// ============================================================
+// 保存パターン（2026-12-16新設）
+// 焼きたて販売・冷蔵発送・冷凍発送などで、保存方法・印字コメント・期限を印刷時に切り替えるための共通パターン。
+// 値の決め方（レシピの上書き → 共通パターン → 標準）は lib/storage-pattern.ts を参照。
+// ============================================================
+type PresetRow = { id: string; name: string; storageMethod: string; storageMethodEn: string; printComment: string; shelfLifeType: ''|'BEST_BEFORE'|'USE_BY'; shelfLifeDays: string };
+const toRow = (p: StoragePreset): PresetRow => ({ id: p.id, name: p.name, storageMethod: p.storageMethod ?? '', storageMethodEn: p.storageMethodEn ?? '', printComment: p.printComment ?? '', shelfLifeType: p.shelfLifeType ?? '', shelfLifeDays: p.shelfLifeDays != null ? String(p.shelfLifeDays) : '' });
+const EXAMPLES: Array<Omit<PresetRow,'id'>> = [
+  { name: '冷蔵発送', storageMethod: '要冷蔵（10℃以下）で保存してください。', storageMethodEn: 'Keep refrigerated (10°C or below).', printComment: '', shelfLifeType: '', shelfLifeDays: '' },
+  { name: '冷凍発送', storageMethod: '要冷凍（-18℃以下）で保存してください。', storageMethodEn: 'Keep frozen (-18°C or below).', printComment: '解凍後はお早めにお召し上がりください。', shelfLifeType: '', shelfLifeDays: '' },
+];
+
+function StoragePresetsTab() {
+  const [rows, setRows] = useState<PresetRow[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    fetch('/api/storage-presets').then(r => r.json()).then(d => setRows(d.success ? (d.data.presets as StoragePreset[]).map(toRow) : []))
+      .catch(() => { setRows([]); toast.error('読み込みに失敗しました'); });
+  }, []);
+  const update = (i: number, patch: Partial<PresetRow>) => { setRows(prev => prev!.map((r, j) => j === i ? { ...r, ...patch } : r)); setDirty(true); };
+  const add = (base?: Omit<PresetRow,'id'>) => {
+    setRows(prev => [...(prev ?? []), { id: '', ...(base ?? { name: '', storageMethod: '', storageMethodEn: '', printComment: '', shelfLifeType: '', shelfLifeDays: '' }) }]);
+    setDirty(true);
+  };
+  const remove = (i: number) => {
+    if (!confirm(`「${rows![i].name || '（名前なし）'}」を削除しますか？\nレシピごとに入力した上書きも使われなくなります。`)) return;
+    setRows(prev => prev!.filter((_, j) => j !== i)); setDirty(true);
+  };
+  const move = (i: number, dir: -1 | 1) => {
+    setRows(prev => { const next = [...prev!]; const j = i + dir; if (j < 0 || j >= next.length) return prev; [next[i], next[j]] = [next[j], next[i]]; return next; });
+    setDirty(true);
+  };
+  const save = async () => {
+    if (!rows) return;
+    if (rows.some(r => !r.name.trim())) { toast.error('名前が空のパターンがあります'); return; }
+    if (rows.some(r => r.shelfLifeDays && !/^\d+$/.test(r.shelfLifeDays))) { toast.error('期限の日数は数字で入力してください'); return; }
+    setSaving(true);
+    try {
+      const res = await fetch('/api/storage-presets', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        presets: rows.map(r => ({ id: r.id || undefined, name: r.name.trim(), storageMethod: r.storageMethod, storageMethodEn: r.storageMethodEn, printComment: r.printComment,
+          shelfLifeType: r.shelfLifeType || null, shelfLifeDays: r.shelfLifeDays === '' ? null : Number(r.shelfLifeDays) })),
+      }) });
+      const d = await res.json();
+      if (d.success) { setRows((d.data.presets as StoragePreset[]).map(toRow)); setDirty(false); toast.success('保存しました'); }
+      else toast.error(d.error ?? '保存に失敗しました');
+    } catch { toast.error('通信エラー'); } finally { setSaving(false); }
+  };
+  if (rows === null) return <div className="card flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-brand-500" /></div>;
+  return (
+    <div className="card space-y-5">
+      <h2 className="section-title flex items-center gap-2"><Snowflake className="w-4 h-4 text-sky-500" />保存パターン</h2>
+      <div className="text-sm text-stone-500 space-y-1">
+        <p>焼きたてで売る商品を冷蔵・冷凍で発送するときなど、ラベル印刷のときに「保存パターン」を選ぶと、保存方法・印字コメント・期限を切り替えて印刷できます。同じ商品のレシピを分けて作る必要はありません。</p>
+        <p>「標準」はレシピに入力してある保存方法・期限です。ここで空欄にした項目は標準のまま印刷します。レシピによって日数などが違う場合は、レシピ編集画面の「保存パターンごとの設定」で、そのレシピだけの値を入力できます。</p>
+      </div>
+      {rows.length === 0 && (
+        <div className="text-center text-sm text-stone-400 py-4 space-y-2">
+          <p>保存パターンはまだありません。</p>
+          <button onClick={() => EXAMPLES.forEach(e => add(e))} className="btn-secondary text-sm">例（冷蔵発送・冷凍発送）を入れる</button>
+        </div>
+      )}
+      <div className="space-y-3">
+        {rows.map((r, i) => (
+          <div key={r.id || `new${i}`} className="border border-cream-200 rounded-xl p-3 space-y-3 bg-cream-50">
+            <div className="flex items-center gap-2">
+              <div className="flex flex-col">
+                <button onClick={() => move(i, -1)} disabled={i === 0} className="p-0.5 rounded hover:bg-cream-100 disabled:opacity-30" aria-label="上へ"><ChevronUp className="w-4 h-4" /></button>
+                <button onClick={() => move(i, 1)} disabled={i === rows.length - 1} className="p-0.5 rounded hover:bg-cream-100 disabled:opacity-30" aria-label="下へ"><ChevronDown className="w-4 h-4" /></button>
+              </div>
+              <input type="text" value={r.name} onChange={e => update(i, { name: e.target.value })} maxLength={30} className="field-input flex-1 font-medium" placeholder="パターン名（例：冷凍発送）" />
+              <button onClick={() => remove(i)} className="p-1.5 text-stone-400 hover:text-red-500" aria-label="削除"><Trash2 className="w-4 h-4" /></button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="field-label">保存方法</label>
+                <input type="text" value={r.storageMethod} onChange={e => update(i, { storageMethod: e.target.value })} maxLength={200} className="field-input text-sm" placeholder="空欄なら標準のまま" />
+              </div>
+              <div>
+                <label className="field-label">保存方法（英語）</label>
+                <input type="text" value={r.storageMethodEn} onChange={e => update(i, { storageMethodEn: e.target.value })} maxLength={200} className="field-input text-sm" placeholder="English ラベル用（任意）" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="field-label">印字コメント（解凍方法・召し上がり方など）</label>
+                <input type="text" value={r.printComment} onChange={e => update(i, { printComment: e.target.value })} maxLength={300} className="field-input text-sm" placeholder="空欄なら標準のまま（例：冷蔵庫で約3時間解凍してお召し上がりください）" />
+              </div>
+              <div>
+                <label className="field-label">期限の種類</label>
+                <select value={r.shelfLifeType} onChange={e => update(i, { shelfLifeType: e.target.value as PresetRow['shelfLifeType'] })} className="field-select text-sm">
+                  <option value="">標準のまま</option>
+                  <option value="BEST_BEFORE">賞味期限</option>
+                  <option value="USE_BY">消費期限</option>
+                </select>
+              </div>
+              <div>
+                <label className="field-label">期限の日数（製造日から）</label>
+                <div className="flex items-center gap-1">
+                  <input type="text" inputMode="numeric" value={r.shelfLifeDays} onChange={e => update(i, { shelfLifeDays: e.target.value.replace(/[^0-9]/g, '') })} className="field-input text-sm" placeholder="空欄なら標準のまま" />
+                  <span className="text-sm text-stone-500">日</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button onClick={() => add()} disabled={rows.length >= 20} className="btn-secondary text-sm flex items-center gap-1 disabled:opacity-50"><Plus className="w-4 h-4" />パターンを追加</button>
+        <button onClick={save} disabled={saving || !dirty} className="btn-primary text-sm flex items-center gap-1 disabled:opacity-50">{saving && <Loader2 className="w-4 h-4 animate-spin" />}保存</button>
+        {dirty && <span className="text-xs text-amber-600">保存していない変更があります</span>}
+      </div>
+      <p className="text-xs text-stone-400">期限の日数は商品ごとに違うことが多いため、ここでは空欄にして、レシピ編集画面で商品ごとに入力する使い方もできます。日数がどこにも無いときは標準の日数で印刷し、印刷画面に注意を出します。</p>
     </div>
   );
 }

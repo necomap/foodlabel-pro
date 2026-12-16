@@ -7,6 +7,8 @@
 // - A4シールは空きなく続けて詰める。ラベルプリンターは順番に連続出力。b-PAC印刷にも対応
 // - 「レシピと枚数」をセットとして名前を付けて保存・呼び出しできる（DB保存。期限日は呼び出し時に再計算）
 // - 2026-12-13：各行にレシピ編集画面へのリンク（新しいタブ）。同じ名前のレシピを区別できるようバリエーション名も表示
+// - 2026-12-16：保存パターン（焼きたて／冷蔵発送／冷凍発送など）を行ごと・全行一括で選べる。期限日はパターンの日数で計算。
+//   セット・下書きにもパターンを保存する（lib/storage-pattern.ts）
 // ============================================================
 'use client';
 
@@ -19,10 +21,12 @@ import type { LabelContent } from '@/types';
 import { loadStoredLabelSettings, type StoredLabelSettings } from '@/lib/label-settings';
 import { printHtmlDocument } from '@/lib/print-html';
 import { printFoodLabel } from '@/lib/bpac-print';
+import { resolveStoragePattern, type StoragePreset, type StorageVariant, type StorageBase } from '@/lib/storage-pattern';
 
 interface RecipeOption { id: string; name: string; variationName: string | null; shelfLifeDays: number | null; shelfLifeType: string; }
-interface Row { key: string; recipeId: string; count: string; expiryDate: string; expiryEdited: boolean; }
-interface PrintSet { id: string; name: string; items: Array<{ recipeId: string; count: number }>; updatedAt: string; }
+interface Row { key: string; recipeId: string; count: string; expiryDate: string; expiryEdited: boolean; patternId: string; }
+type StorageMap = Record<string, { base: StorageBase; variants: StorageVariant[] }>;
+interface PrintSet { id: string; name: string; items: Array<{ recipeId: string; count: number; storagePatternId?: string }>; updatedAt: string; }
 interface BatchResultItem { recipeId: string; recipeName: string; count: number; expiryDate: string; content: LabelContent; }
 
 const todayStr = () => {
@@ -38,7 +42,7 @@ const addDaysStr = (ymd: string, days: number) => {
 // 作業中の内容（レシピ・枚数・期限日・製造日）をブラウザに保存しておくキー。
 // 「設定はラベル印刷画面で変更」で画面を離れて戻ってきても、選んだレシピが消えないようにする（2026-11-13）。
 const DRAFT_KEY = 'foodlabel:labelBatchDraft';
-interface Draft { savedOn: string; mfgDate: string; setName: string; rows: Array<{ recipeId: string; count: string; expiryDate: string; expiryEdited: boolean }>; }
+interface Draft { savedOn: string; mfgDate: string; setName: string; rows: Array<{ recipeId: string; count: string; expiryDate: string; expiryEdited: boolean; patternId?: string }>; }
 const loadDraft = (): Draft | null => {
   try { const v = localStorage.getItem(DRAFT_KEY); return v ? JSON.parse(v) as Draft : null; } catch { return null; }
 };
@@ -78,16 +82,29 @@ function BatchLabelInner() {
   const [bpacTemplatePath, setBpacTemplatePath] = useState('');
   const [bpacPrinting, setBpacPrinting] = useState(false);
 
+  // 保存パターン（2026-12-16）
+  const [presets, setPresets] = useState<StoragePreset[]>([]);
+  const [storageMap, setStorageMap] = useState<StorageMap>({});
+  const [bulkPatternId, setBulkPatternId] = useState('');
+
   const draftReady = useRef(false);   // 初期読み込みが終わるまでは下書きを上書きしない
   const recipeMap = useMemo(() => new Map((recipes ?? []).map(r => [r.id, r])), [recipes]);
 
-  const defaultExpiry = (recipeId: string, mfg: string) => {
-    const r = recipeMap.get(recipeId);
-    return addDaysStr(mfg, Math.max(0, r?.shelfLifeDays ?? 0));
+  /** レシピと保存パターンから、期限の種類・日数を決める（パターン未選択・読み込み前はレシピの値） */
+  const resolveFor = (recipeId: string, patternId: string, map: Map<string, RecipeOption> = recipeMap, sm: StorageMap = storageMap, ps: StoragePreset[] = presets) => {
+    const r = map.get(recipeId);
+    const st = sm[recipeId];
+    if (patternId && st) {
+      const res = resolveStoragePattern(st.base, ps, st.variants, patternId);
+      return { shelfLifeDays: res.shelfLifeDays, shelfLifeType: res.shelfLifeType as string, daysFromStandard: res.daysFromStandard, found: res.found };
+    }
+    return { shelfLifeDays: r?.shelfLifeDays ?? null, shelfLifeType: r?.shelfLifeType ?? 'BEST_BEFORE', daysFromStandard: false, found: !patternId };
   };
+  const defaultExpiry = (recipeId: string, mfg: string, patternId = '') =>
+    addDaysStr(mfg, Math.max(0, resolveFor(recipeId, patternId).shelfLifeDays ?? 0));
 
   /** レシピIDと枚数の並びから行を作る。一覧に無い（削除・非表示）レシピは除外して件数を返す */
-  const buildRows = (items: Array<{ recipeId: string; count: number }>, mfg: string, map: Map<string, RecipeOption>) => {
+  const buildRows = (items: Array<{ recipeId: string; count: number; storagePatternId?: string }>, mfg: string, map: Map<string, RecipeOption>, sm: StorageMap = storageMap, ps: StoragePreset[] = presets) => {
     const out: Row[] = [];
     let excluded = 0;
     const seen = new Set<string>();
@@ -96,7 +113,9 @@ function BatchLabelInner() {
       if (!r) { excluded++; continue; }
       if (seen.has(it.recipeId)) continue;
       seen.add(it.recipeId);
-      out.push({ key: newKey(), recipeId: it.recipeId, count: String(it.count || 1), expiryDate: addDaysStr(mfg, Math.max(0, r.shelfLifeDays ?? 0)), expiryEdited: false });
+      // 削除されたパターンが保存されていた場合は標準に戻す
+      const pid = it.storagePatternId && ps.some(p => p.id === it.storagePatternId) ? it.storagePatternId : '';
+      out.push({ key: newKey(), recipeId: it.recipeId, count: String(it.count || 1), expiryDate: addDaysStr(mfg, Math.max(0, resolveFor(it.recipeId, pid, map, sm, ps).shelfLifeDays ?? 0)), expiryEdited: false, patternId: pid });
     }
     return { rows: out, excluded };
   };
@@ -114,7 +133,11 @@ function BatchLabelInner() {
     Promise.all([
       fetch('/api/recipes?perPage=1000').then(r => r.json()),
       fetch('/api/label-print-sets').then(r => r.json()).catch(() => null),
-    ]).then(([rd, sd]) => {
+      fetch('/api/storage-presets?recipeIds=all').then(r => r.json()).catch(() => null),
+    ]).then(([rd, sd, pd]) => {
+      const ps: StoragePreset[] = pd?.success ? (pd.data.presets ?? []) : [];
+      const sm: StorageMap = pd?.success ? (pd.data.recipes ?? {}) : {};
+      setPresets(ps); setStorageMap(sm);
       const list: RecipeOption[] = rd?.success
         ? rd.data.items.map((r: any) => ({ id: r.id, name: r.name, variationName: r.variationName ?? null, shelfLifeDays: r.shelfLifeDays, shelfLifeType: r.shelfLifeType }))
         : [];
@@ -138,21 +161,22 @@ function BatchLabelInner() {
           const r = map.get(d.recipeId);
           if (!r) { excluded++; continue; }
           const keepExpiry = sameDay && d.expiryEdited && /^\d{4}-\d{2}-\d{2}$/.test(d.expiryDate);
+          const pid = d.patternId && ps.some(p => p.id === d.patternId) ? d.patternId : '';
           restored.push({ key: newKey(), recipeId: d.recipeId, count: d.count || '1',
-            expiryDate: keepExpiry ? d.expiryDate : addDaysStr(useMfg, Math.max(0, r.shelfLifeDays ?? 0)), expiryEdited: keepExpiry });
+            expiryDate: keepExpiry ? d.expiryDate : addDaysStr(useMfg, Math.max(0, resolveFor(d.recipeId, pid, map, sm, ps).shelfLifeDays ?? 0)), expiryEdited: keepExpiry, patternId: pid });
         }
         setMfgDate(useMfg);
         setRows(restored);
         setSetName(draft.setName ?? '');
         if (excluded > 0) toast.error(`${excluded}件のレシピは削除または非表示のため除外しました`);
       } else if (ids.length > 0) {
-        const { rows: rs, excluded } = buildRows(ids.map(id => ({ recipeId: id, count: 1 })), mfg, map);
+        const { rows: rs, excluded } = buildRows(ids.map(id => ({ recipeId: id, count: 1 })), mfg, map, sm, ps);
         setRows(rs);
         if (excluded > 0) toast.error(`${excluded}件のレシピは削除または非表示のため除外しました`);
       } else if (setId) {
         const s = setList.find(x => x.id === setId);
         if (s) {
-          const { rows: rs, excluded } = buildRows(s.items, mfg, map);
+          const { rows: rs, excluded } = buildRows(s.items, mfg, map, sm, ps);
           setRows(rs); setSelectedSetId(s.id); setSetName(s.name);
           if (excluded > 0) toast.error(`${excluded}件のレシピは削除または非表示のため除外しました`);
         }
@@ -165,7 +189,7 @@ function BatchLabelInner() {
   useEffect(() => {
     if (!draftReady.current) return;
     try {
-      const draft: Draft = { savedOn: todayStr(), mfgDate, setName, rows: rows.map(r => ({ recipeId: r.recipeId, count: r.count, expiryDate: r.expiryDate, expiryEdited: r.expiryEdited })) };
+      const draft: Draft = { savedOn: todayStr(), mfgDate, setName, rows: rows.map(r => ({ recipeId: r.recipeId, count: r.count, expiryDate: r.expiryDate, expiryEdited: r.expiryEdited, patternId: r.patternId })) };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch { /* 保存できない環境では下書きなしで動く */ }
   }, [rows, mfgDate, setName]);
@@ -191,7 +215,7 @@ function BatchLabelInner() {
   const addRow = () => {
     if (!addId) return;
     if (rows.some(r => r.recipeId === addId)) { toast.error('すでに追加されています'); return; }
-    setRows(prev => [...prev, { key: newKey(), recipeId: addId, count: '1', expiryDate: defaultExpiry(addId, mfgDate), expiryEdited: false }]);
+    setRows(prev => [...prev, { key: newKey(), recipeId: addId, count: '1', expiryDate: defaultExpiry(addId, mfgDate, bulkPatternId), expiryEdited: false, patternId: bulkPatternId }]);
     setAddId('');
     invalidate();
   };
@@ -199,9 +223,21 @@ function BatchLabelInner() {
   const changeMfgDate = (v: string) => {
     setMfgDate(v);
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-      setRows(prev => prev.map(r => r.expiryEdited ? r : { ...r, expiryDate: defaultExpiry(r.recipeId, v) }));
+      setRows(prev => prev.map(r => r.expiryEdited ? r : { ...r, expiryDate: defaultExpiry(r.recipeId, v, r.patternId) }));
     }
     invalidate();
+  };
+  // 保存パターンを変えたら、その行の期限日をパターンの日数で計算し直す（手で書き換えた期限日も計算し直す）
+  const changeRowPattern = (key: string, patternId: string) => {
+    setRows(prev => prev.map(r => r.key === key ? { ...r, patternId, expiryDate: defaultExpiry(r.recipeId, mfgDate, patternId), expiryEdited: false } : r));
+    invalidate();
+  };
+  const applyBulkPattern = () => {
+    const name = bulkPatternId ? presets.find(p => p.id === bulkPatternId)?.name : '標準';
+    if (rows.some(r => r.expiryEdited) && !confirm(`全部の行を「${name}」にします。手で書き換えた期限日も計算し直します。よろしいですか？`)) return;
+    setRows(prev => prev.map(r => ({ ...r, patternId: bulkPatternId, expiryDate: defaultExpiry(r.recipeId, mfgDate, bulkPatternId), expiryEdited: false })));
+    invalidate();
+    toast.success(`全部の行を「${name}」にしました`);
   };
 
   const totalCount = rows.reduce((s, r) => s + (parseInt(r.count) || 0), 0);
@@ -226,7 +262,7 @@ function BatchLabelInner() {
     try {
       const res = await fetch('/api/label-print-sets', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, items: rows.map(r => ({ recipeId: r.recipeId, count: Math.max(1, parseInt(r.count) || 1) })) }),
+        body: JSON.stringify({ name, items: rows.map(r => ({ recipeId: r.recipeId, count: Math.max(1, parseInt(r.count) || 1), storagePatternId: r.patternId || undefined })) }),
       });
       const d = await res.json();
       if (!d.success) { toast.error(d.error ?? '保存に失敗しました'); return; }
@@ -279,7 +315,7 @@ function BatchLabelInner() {
         manufactureDate: mfgDate,
         isPreview,
         deductStock: !isPreview && deductStock,
-        items: rows.map(r => ({ recipeId: r.recipeId, count: parseInt(r.count) || 1, expiryDate: r.expiryDate })),
+        items: rows.map(r => ({ recipeId: r.recipeId, count: parseInt(r.count) || 1, expiryDate: r.expiryDate, storagePatternId: r.patternId || undefined })),
       };
       const res = await fetch('/api/labels/generate-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const d = await res.json();
@@ -370,7 +406,7 @@ function BatchLabelInner() {
             {savingSet ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}いまのレシピと枚数をセットに保存
           </button>
         </div>
-        <p className="text-xs text-stone-400">保存されるのはレシピと枚数です。期限日は呼び出したときの製造日から計算し直します。同じ名前で保存すると上書きします。</p>
+        <p className="text-xs text-stone-400">保存されるのはレシピと枚数{presets.length > 0 ? '・保存パターン' : ''}です。期限日は呼び出したときの製造日から計算し直します。同じ名前で保存すると上書きします。</p>
       </div>
 
       {/* レシピ一覧 */}
@@ -380,6 +416,18 @@ function BatchLabelInner() {
             <label className="field-label">製造日（全レシピ共通）</label>
             <input type="date" value={mfgDate} onChange={e => changeMfgDate(e.target.value)} className="field-input w-48" />
           </div>
+          {presets.length > 0 && (
+            <div>
+              <label className="field-label">保存パターン（全部の行に）</label>
+              <div className="flex gap-2">
+                <select value={bulkPatternId} onChange={e => setBulkPatternId(e.target.value)} className="field-select w-48">
+                  <option value="">標準</option>
+                  {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                <button onClick={applyBulkPattern} disabled={rows.length === 0} className="btn-secondary text-sm whitespace-nowrap disabled:opacity-50">全部の行に適用</button>
+              </div>
+            </div>
+          )}
           <div className="text-sm text-stone-600">
             {rows.length}レシピ・合計 <span className="font-bold text-stone-800 text-lg">{totalCount}</span> 枚
             {remainingFree !== null && <span className={`ml-2 ${totalCount > remainingFree ? 'text-red-600 font-medium' : 'text-stone-400'}`}>（今月の残り {remainingFree}枚）</span>}
@@ -407,7 +455,8 @@ function BatchLabelInner() {
               <tbody>
                 {rows.map((r, i) => {
                   const rec = recipeMap.get(r.recipeId);
-                  const typeLabel = rec?.shelfLifeType === 'USE_BY' ? '消費期限' : '賞味期限';
+                  const rs = resolveFor(r.recipeId, r.patternId);
+                  const typeLabel = rs.shelfLifeType === 'USE_BY' ? '消費期限' : '賞味期限';
                   return (
                     <tr key={r.key} className="border-b border-cream-100">
                       <td className="py-2 pr-2">
@@ -425,7 +474,15 @@ function BatchLabelInner() {
                               title="レシピを編集（新しいタブで開きます）" aria-label="レシピを編集"><Pencil className="w-3.5 h-3.5" /></Link>
                           )}
                         </div>
-                        <p className="text-xs text-stone-400">{typeLabel}{rec?.shelfLifeDays != null ? `：製造日から${rec.shelfLifeDays}日` : '：日数未設定'}</p>
+                        <p className="text-xs text-stone-400">{typeLabel}{rs.shelfLifeDays != null ? `：製造日から${rs.shelfLifeDays}日` : '：日数未設定'}</p>
+                        {presets.length > 0 && (
+                          <select value={r.patternId} onChange={e => changeRowPattern(r.key, e.target.value)}
+                            className={`field-select py-1 text-xs mt-1 w-44 ${r.patternId ? 'border-sky-300 bg-sky-50' : ''}`} aria-label="保存パターン">
+                            <option value="">標準</option>
+                            {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        )}
+                        {rs.daysFromStandard && <p className="text-xs text-amber-600">このパターンに日数が無いため標準の日数です</p>}
                       </td>
                       <td className="py-2 pr-2">
                         <div className="flex items-center gap-1">
@@ -433,7 +490,7 @@ function BatchLabelInner() {
                             onChange={e => updateRow(r.key, { expiryDate: e.target.value, expiryEdited: true })}
                             className={`field-input py-1.5 ${r.expiryEdited ? 'border-amber-400 bg-amber-50' : ''}`} />
                           {r.expiryEdited && (
-                            <button onClick={() => updateRow(r.key, { expiryDate: defaultExpiry(r.recipeId, mfgDate), expiryEdited: false })}
+                            <button onClick={() => updateRow(r.key, { expiryDate: defaultExpiry(r.recipeId, mfgDate, r.patternId), expiryEdited: false })}
                               className="p-1 rounded hover:bg-cream-100 text-stone-500" title="初期値（製造日＋日数）に戻す" aria-label="初期値に戻す"><RotateCcw className="w-4 h-4" /></button>
                           )}
                         </div>

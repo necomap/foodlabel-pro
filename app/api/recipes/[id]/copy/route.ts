@@ -52,6 +52,7 @@ export async function POST(_req: Request, props: { params: Promise<{ id: string 
       storageMethod:   original.storageMethod,
       nameEn:          original.nameEn,
       storageMethodEn: original.storageMethodEn,
+      storageVariants: (original as any).storageVariants ?? undefined,  // 2026-12-16: 保存パターンの上書きもコピー
       popPoint:        original.popPoint,
       notes:           original.notes,
       printComment:    original.printComment,

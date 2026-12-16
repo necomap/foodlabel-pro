@@ -54,6 +54,8 @@ model User {
   // （詳細はlib/stock-sync.ts参照）。
   inventoryUserId      String?            @db.VarChar(200)
   haccpStoreCode       String?            @db.VarChar(50)
+  // 2026-12-16新設: 保存パターン（焼きたて／冷蔵発送／冷凍発送など）の共通パターン。lib/storage-pattern.ts
+  storagePresets       Json?
   // 2026-09-30新設: 登録後のステップメール（lib/onboarding-mail.ts）。
   // onboardingMailStage＝送信済みの通数（0〜4）。onboardingMailOptOut＝メール内の配信停止リンクで停止した人。
   onboardingMailStage  Int                @default(0)
@@ -309,6 +311,8 @@ model Recipe {
   storageMethodEn  String?
   // 2026-11-18新設: POP・プライスカードの「おすすめポイント」（レシピ編集・POP画面の両方から編集）
   popPoint         String?            @db.VarChar(100)
+  // 2026-12-16新設: 保存パターンごとの、このレシピだけの上書き（空欄は共通パターンの値）。lib/storage-pattern.ts
+  storageVariants  Json?
   // 2026-10-22新設: 表示内容の確認記録（lib/label-check.ts）。確認時の表示内容のハッシュと違えば「未確認」
   labelCheckedAt   DateTime?
   labelCheckedBy   String?            @db.VarChar(100)

@@ -12,6 +12,7 @@ import { getGenericNameOverrides, getCompositeOverrides, resolveComposite } from
 import { syncIngredientFromRecipe } from '@/lib/recipe-as-ingredient';
 import { computeLabelHash } from '@/lib/label-check';
 import type { BakingStep } from '@/types';
+import { sanitizeVariants } from '@/lib/storage-pattern';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -175,6 +176,8 @@ export async function GET(_req: Request, props: Params) {
       storageMethod:  recipe.storageMethod,
       nameEn:         (recipe as any).nameEn ?? null,
       storageMethodEn: (recipe as any).storageMethodEn ?? null,
+      // 2026-12-16: 保存パターンごとの上書き（lib/storage-pattern.ts）
+      storageVariants: sanitizeVariants((recipe as any).storageVariants),
       popPoint:       (recipe as any).popPoint ?? null,
       notes:          recipe.notes,
       barcode:        recipe.barcode ?? null,
@@ -395,6 +398,8 @@ export async function PUT(request: Request, props: Params) {
         storageMethod:   body.storageMethod ?? null,
         nameEn:          body.nameEn || null,
         storageMethodEn: body.storageMethodEn || null,
+        // 2026-12-16: 保存パターンごとの上書き。送られてきたときだけ更新する（送らない呼び出し元で消えないように）
+        ...(body.storageVariants !== undefined ? { storageVariants: sanitizeVariants(body.storageVariants) as any } : {}),
         popPoint:        typeof body.popPoint === 'string' && body.popPoint.trim() ? body.popPoint.trim().slice(0, 100) : null,
         barcode:         body.barcode ?? null,
         notes:           body.notes ?? null,

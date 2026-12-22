@@ -45,6 +45,10 @@ interface IngredientRow {
   ingredientAlwaysHideFromLabel?: boolean;
   // 工程・用途名（任意、例：湯種／本ごね／仕上げ）。計量を分けて仕込むときの表示グループ分け用
   processLabel:     string;
+  // 2026-12-22追加: 食材が決まっている行か（候補から選んだ／「手入力食材として追加」を押した／保存済みを読み込んだ）。
+  // 以前は材料名を書き換えても ingredientId が元のまま残り、保存すると書き換える前の食材に戻っていた
+  // （例：ほうじ茶をコピーして「ビーツ」と入力 → 保存後もほうじ茶）。書き換えた時点で false にし、保存前に止める。
+  picked:           boolean;
   // computed
   energyKcal: number | null;
   costTotal:  number | null;
@@ -187,7 +191,7 @@ export default function RecipeForm() {
   // 材料
   const [focusedKey, setFocusedKey] = useState<string|null>(null);
   const [ingredients, setIngredients] = useState<IngredientRow[]>([
-    { key: 'r0', ingredientId: '', name: '', amount: '', unit: 'g', costPrice: '', originCountry: '', originCountryUnconfirmed: false, allergenOverride: [], nutritionUnconfirmed: false, isAdditive: false, additiveReason: '', hideFromLabel: false, processLabel: '', energyKcal: null, costTotal: null },
+    { key: 'r0', ingredientId: '', name: '', amount: '', unit: 'g', costPrice: '', originCountry: '', originCountryUnconfirmed: false, allergenOverride: [], nutritionUnconfirmed: false, isAdditive: false, additiveReason: '', hideFromLabel: false, processLabel: '', picked: false, energyKcal: null, costTotal: null },
   ]);
 
   // 手順
@@ -283,6 +287,7 @@ export default function RecipeForm() {
             hideFromLabel: (ing as any).hideFromLabel ?? false,
             ingredientAlwaysHideFromLabel: (ing as any).ingredientAlwaysHideFromLabel ?? false,
             processLabel: (ing as any).processLabel ?? '',
+            picked:       true,
           })));
         }
         if (r.steps.length > 0) setSteps(r.steps);
@@ -316,6 +321,7 @@ export default function RecipeForm() {
       isAdditive: false, additiveReason: '', hideFromLabel: false,
       // 直前の材料と同じ工程・用途（湯種／本ごね／仕上げなど）が続くことが多いため、初期値として引き継ぐ
       processLabel: prev.length > 0 ? prev[prev.length - 1].processLabel : '',
+      picked: false,
       energyKcal: null, costTotal: null,
     }]);
   };
@@ -327,6 +333,12 @@ export default function RecipeForm() {
   const updateIngredient = (key: string, field: keyof IngredientRow, value: string | number | boolean | null | string[]) => {
     setIngredients(prev => prev.map(i => {
       if (i.key !== key) return i;
+      // 材料名を書き換えたら、書き換える前の食材とのつながりを切る（候補を選び直すまで「未選択」）。
+      // 候補を選んだ直後にも同じ名前で呼ばれるため、名前が変わっていないときは何もしない
+      if (field === 'name') {
+        if (value === i.name) return i;
+        return { ...i, name: value as string, picked: false, ingredientId: '', allergenOverride: [], nutritionUnconfirmed: false, energyKcal: null };
+      }
       // 原産地欄をユーザーが自分で編集したら「確認・修正済み」とみなし、要確認表示を消す
       const clearUnconfirmed = field === 'originCountry' ? { originCountryUnconfirmed: false } : {};
       return { ...i, [field]: value, ...clearUnconfirmed };
@@ -360,7 +372,7 @@ export default function RecipeForm() {
         // 食材マスタにリンクする場合、アレルゲンは常にマスタ側の最新値を使うため
         // ここではスナップショットを持たせない（[]のまま）。手入力食材（ing.idが空）の場合のみ、
         // その場で自動判定された値をallergenOverrideとして保持する。
-        ...i, ingredientId: ing.id, name: ing.name, allergenOverride: ing.id ? [] : ing.allergens,
+        ...i, ingredientId: ing.id, name: ing.name, allergenOverride: ing.id ? [] : ing.allergens, picked: true,
         nutritionUnconfirmed: ing.nutritionUnconfirmed,
         // 食材マスタに原産地のデフォルト値が設定されていれば、それを引き継ぐ
         // （この食材が最多重量の原材料になった場合、原産国表示欄に自動で入る）
@@ -392,6 +404,12 @@ export default function RecipeForm() {
     if (!name.trim()) { toast.error('品名を入力してください'); return; }
     const validIngs = ingredients.filter(i => i.name.trim() && parseFloat(i.amount) > 0);
     if (validIngs.length === 0) { toast.error('材料を1つ以上入力してください'); return; }
+    // 名前を入力しただけで候補を選んでいない材料があれば保存しない（書き換える前の食材や、成分なしの材料で保存されるのを防ぐ）
+    const unpicked = ingredients.filter(i => i.name.trim() && !i.picked);
+    if (unpicked.length > 0) {
+      toast.error(`材料「${unpicked.map(i => i.name.trim()).join('」「')}」が決まっていません。入力欄の下に出る候補から食材を選ぶか、「＋手入力食材として追加」を押してください`, { duration: 8000 });
+      return;
+    }
 
     setLoading(true);
     try {
@@ -775,6 +793,11 @@ export default function RecipeForm() {
                   onFocus={() => setFocusedKey(ing.key)}
                   onBlur={() => setFocusedKey(null)}
                 />
+                {ing.name.trim() && !ing.picked && (
+                  <p className="text-xs text-amber-700 mt-0.5 flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />候補から食材を選んでください（このままでは保存できません）
+                  </p>
+                )}
                 {ing.nutritionUnconfirmed && ing.name && focusedKey === ing.key && (
                   <p className="text-xs text-yellow-600 mt-0.5 flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3" />成分未確認（後から設定可）

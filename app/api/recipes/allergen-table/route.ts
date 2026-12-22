@@ -1,7 +1,7 @@
 // ============================================================
 // app/api/recipes/allergen-table/route.ts - アレルゲン一覧表用のデータ取得API（2026-11新設）
 // ============================================================
-// 表示中（isActive=true）の全レシピについて、特定原材料等28品目のどれを含むかを返す。
+// 表示中（isActive=true）の全レシピについて、特定原材料等29品目のどれを含むかを返す。
 // 店頭掲示・問い合わせ対応用の一覧表（app/dashboard/allergen-table/page.tsx）で使う。
 // 集計は lib/recipe-allergen-summary.ts（ラベルと同じ collectRecipeAllergens）。
 

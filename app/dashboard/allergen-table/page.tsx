@@ -2,7 +2,7 @@
 // ============================================================
 // app/dashboard/allergen-table/page.tsx - アレルゲン一覧表（2026-11新設・全プラン）
 // ============================================================
-// 表示中の全レシピ × 特定原材料等28品目（義務9＋推奨20）の一覧表。店頭掲示・問い合わせ対応用。
+// 表示中の全レシピ × 特定原材料等29品目（義務9＋推奨20）の一覧表。店頭掲示・問い合わせ対応用。
 // データは /api/recipes/allergen-table（ラベルと同じ collectRecipeAllergens で集約）。
 // 印刷は A4横、lib/print-html.ts の printHtmlDocument（スマホでも印刷シートが開く方式）。
 // 表題・注意書きなどの設定は localStorage（foodlabel:allergenTableSettings）に保存する。
@@ -22,7 +22,7 @@ const SETTINGS_KEY = 'foodlabel:allergenTableSettings';
 
 const DEFAULT_TITLE = 'アレルゲン一覧表';
 const DEFAULT_NOTE = [
-  '・この表は、各商品に使用している原材料（原材料メーカーの規格書等を含む）をもとに、特定原材料等28品目の使用の有無を示したものです。',
+  '・この表は、各商品に使用している原材料（原材料メーカーの規格書等を含む）をもとに、特定原材料等29品目の使用の有無を示したものです。',
   '・同じ製造場所・設備で他の商品も製造しているため、●の付いていない品目が微量に混入（コンタミネーション）する可能性があります。',
   '・原材料は予告なく変更する場合があります。重いアレルギーをお持ちの方は、ご購入前にスタッフへお尋ねください。',
 ].join('\n');
@@ -237,7 +237,7 @@ ${groupHead}
 ${body}
 </tbody>
 </table>
-<div class="legend">●＝原材料に含む${hasOthers ? '／「その他」は28品目以外で登録されているアレルゲン' : ''}</div>
+<div class="legend">●＝原材料に含む${hasOthers ? '／「その他」は29品目以外で登録されているアレルゲン' : ''}</div>
 ${noteHtml}
 </body>
 </html>`;
@@ -254,7 +254,7 @@ ${noteHtml}
           </Link>
           <h1 className="text-2xl font-bold text-stone-800 font-display">アレルゲン一覧表</h1>
           <p className="text-stone-500 text-sm mt-0.5">
-            表示中のレシピ × 特定原材料等28品目。店頭掲示やお問い合わせ対応用にA4横で印刷できます。
+            表示中のレシピ × 特定原材料等29品目。店頭掲示やお問い合わせ対応用にA4横で印刷できます。
           </p>
         </div>
         <button onClick={handlePrint} disabled={loading || printRows.length === 0}

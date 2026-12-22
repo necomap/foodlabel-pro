@@ -15,8 +15,8 @@ export interface RecipeAllergenSummary {
   id: string; name: string; nameKana: string | null; variationName: string | null; nameEn: string | null;
   categoryId: string | null; categoryName: string | null; categorySort: number;
   salePrice: number | null;
-  allergens: string[];        // 28品目のうち含むもの
-  otherAllergens: string[];   // 28品目以外の自由入力のアレルゲン
+  allergens: string[];        // 29品目のうち含むもの
+  otherAllergens: string[];   // 29品目以外の自由入力のアレルゲン
   ingredientCount: number;
 }
 

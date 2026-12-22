@@ -310,7 +310,7 @@ export default function RecipesPage() {
                         <button onClick={() => { setMoreMenuOpen(false); startSelect('pop'); }} className="w-full flex items-center gap-2 px-4 py-2.5 text-left text-stone-700 hover:bg-cream-50">
                           <Tag className="w-4 h-4 text-stone-400" />POP・値札
                         </button>
-                        {/* 2026-11新設: 表示中の全レシピ×28品目のアレルゲン一覧表（店頭掲示用） */}
+                        {/* 2026-11新設: 表示中の全レシピ×29品目のアレルゲン一覧表（店頭掲示用） */}
                         <Link href="/dashboard/allergen-table" onClick={() => setMoreMenuOpen(false)} className="w-full flex items-center gap-2 px-4 py-2.5 text-stone-700 hover:bg-cream-50">
                           <ShieldAlert className="w-4 h-4 text-stone-400" />アレルゲン一覧表
                         </Link>

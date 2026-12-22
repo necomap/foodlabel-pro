@@ -101,7 +101,7 @@ function buildCardHtml(it: PopItem, ov: Override, s: Settings): string {
   const nameFs = fitFont(mainName, innerW, size.name, s.size !== 'S');
   const varFs  = varText ? fitFont(varText, innerW, size.name * 0.6, false) : 0;
   const all = [...it.allergens.map(allergenLabel), ...it.otherAllergens];
-  const allergenText = all.length ? `アレルゲン：${all.join('・')}` : 'アレルゲン（28品目）：なし';
+  const allergenText = all.length ? `アレルゲン：${all.join('・')}` : 'アレルゲン（29品目）：なし';
   return `<div class="card">
     <div class="head">
       ${ov.catchCopy?.trim() ? `<div class="catch">${esc(ov.catchCopy.trim())}</div>` : ''}

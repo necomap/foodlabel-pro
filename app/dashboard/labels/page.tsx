@@ -99,6 +99,7 @@ export default function LabelsPage() {
   const [previewHtml, setPreviewHtml] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [generated, setGenerated] = useState(false);
+  const [generatedKey, setGeneratedKey] = useState('');  // 生成したときの印刷内容（変更の検知用）
   // previewHtmlが「1枚プレビュー」（isPreview:true、はみ出し警告バッジ入り）由来か、
   // 「ラベルを生成」（isPreview:false、印刷用のクリーンなHTML）由来かを区別するフラグ。
   // これが無いと、プレビュー直後に印刷ボタンを押した際、警告バッジ付きのHTMLが
@@ -539,6 +540,14 @@ export default function LabelsPage() {
     finally { setLoadingRecipeDetail(false); }
   };
 
+  // 生成（プレビュー）した後に印刷内容の入力欄を変えたかどうか。変えたのに古いラベルを印刷する事故を防ぐ
+  const printInputKey = (preview: boolean) => JSON.stringify([
+    recipeId, shopId, mfgDate, shelfOverride, storagePatternId,
+    // 枚数・開始位置は1枚プレビューには影響しない
+    ...(preview ? [] : [printCount, deviceType === 'A4_PRINTER' ? startPos : '']),
+  ]);
+  const inputsChanged = generated && !loading && generatedKey !== printInputKey(!printReady);
+
   const handlePreview = async () => {
     if (!recipeId) { toast.error('レシピを選択してください'); return; }
     setLoading(true);
@@ -606,6 +615,7 @@ export default function LabelsPage() {
         // ラベル生成時と同じ警告をプレビュー時点で表示することで、事前に気づけるようにする。
         setWarnings(data.data.warnings ?? []);
         setGenerated(true);
+        setGeneratedKey(printInputKey(true));
         setPrintReady(false); // プレビューHTMLには警告バッジが焼き込まれる可能性があるため、そのままの印刷は許可しない
         setLabelContent(null); // b-PAC印刷もプレビュー由来のデータでは行わせない（下のhandleGenerateでのみセットする）
         if (data.data.warnings?.length > 0) toast.error(`${data.data.warnings.length}件の警告があります（内容を確認してください）`);
@@ -694,6 +704,7 @@ export default function LabelsPage() {
         setPreviewHtml(data.data.html);
         setWarnings(data.data.warnings ?? []);
         setGenerated(true);
+        setGeneratedKey(printInputKey(false));
         setPrintReady(true); // isPreview:falseで生成した、警告バッジの入らない印刷用HTML
         setLabelContent(data.data.content ?? null); // b-PAC印刷用の構造化データ（HTMLではなくオブジェクト単位で差し込む）
         if (data.data.warnings?.length > 0) toast.error(`${data.data.warnings.length}件の警告があります`);
@@ -796,24 +807,20 @@ export default function LabelsPage() {
       </div>
 
       <div className="space-y-5">
-        {/* ============ 設定パネル ============ */}
-        {/* 以前は左右分割（設定|プレビュー）にしていたため、ブラウザ幅がそれほど広くない
-            環境（タブレット並みの画面でブラウザと横並び表示、等）では、設定側の実質幅が
-            さらに半分になり、カード1枚がとても細くなって見づらかった。
-            左右分割自体をやめ、設定パネルは常に画面の全幅を使う。
-            以前はCSSのcolumns-2で自動的に左右へ振り分けていたが、「プリンタ設定」カードが
-            突出して長いため自動バランスだと片方の列だけ極端に長くなりがちだった。
-            そこで、長いカード（デザインテンプレート・プリンタ設定）を右カラムに、
-            それ以外（基本設定・表示項目設定・ロゴ/QR/バーコード・ロット）を左カラムに
-            明示的に固定して割り振り、2列の高さが揃うようにしている（sm以上）。
-            プレビューはこの下に全幅で続けて表示する。sm未満（スマホ縦）は1カラムに戻る。 */}
-        <div className="grid sm:grid-cols-2 sm:gap-5 gap-4 sm:items-start">
-          {/* 左カラム：基本設定・表示項目・ロゴ/QR/バーコード・ロット */}
-          <div className="space-y-4">
-
-          {/* レシピ選択 */}
-          <div className="card space-y-4">
-            <h2 className="section-title">基本設定</h2>
+        {/* ============ 印刷内容・プレビュー ============ */}
+        {/* 2026-12-28: 以前は「基本設定」（レシピ・製造日・枚数など）が一番上、プレビューが一番下で、
+            印刷のたびに長い用紙・書式設定をまたいでスクロールが必要だった。
+            毎回変える項目とボタンとプレビューを1枚のカードにまとめて一番上に置き、
+            普段変えない用紙・書式の設定はその下に分けた。 */}
+        <div className="space-y-4">
+          <div className="card min-h-64">
+            <h2 className="section-title flex items-center gap-2">
+              <Printer className="w-5 h-5 text-brand-500" />
+              印刷内容・プレビュー
+            </h2>
+            {/* 印刷のたびに変える項目。用紙・書式の設定は下の「用紙・書式の設定」に分けている */}
+            <div className="space-y-4 mb-5">
+            <div className="grid sm:grid-cols-2 gap-x-4 gap-y-3 sm:items-start">
             <div>
               <label className="field-label">レシピ <span className="text-red-500">*</span></label>
               <RecipeSearchSelect
@@ -823,6 +830,14 @@ export default function LabelsPage() {
               />
             </div>
 
+            <div>
+              <label className="field-label">店舗</label>
+              <select value={shopId} onChange={e => { setShopId(e.target.value); updateLabelStorage('shopId', e.target.value); }} className="field-select">
+                <option value="">デフォルト店舗</option>
+                {shops.map(s => <option key={s.id} value={s.id}>{s.shopName}{s.isDefault ? '（デフォルト）' : ''}</option>)}
+              </select>
+            </div>
+            </div>
             {recipeId && (
               <div>
                 <button type="button" onClick={toggleRecipeDetail} disabled={loadingRecipeDetail}
@@ -895,13 +910,7 @@ export default function LabelsPage() {
                 )}
               </div>
             )}
-            <div>
-              <label className="field-label">店舗</label>
-              <select value={shopId} onChange={e => { setShopId(e.target.value); updateLabelStorage('shopId', e.target.value); }} className="field-select">
-                <option value="">デフォルト店舗</option>
-                {shops.map(s => <option key={s.id} value={s.id}>{s.shopName}{s.isDefault ? '（デフォルト）' : ''}</option>)}
-              </select>
-            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 items-start">
             <div>
               <label className="field-label">製造日</label>
               <input type="date" value={mfgDate} onChange={e => setMfgDate(e.target.value)} className="field-input" />
@@ -920,14 +929,6 @@ export default function LabelsPage() {
                   <option value="">標準（レシピの保存方法・期限）</option>
                   {storagePresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
-                {resolvedStorage && (
-                  <div className="mt-1 text-xs text-stone-600 bg-sky-50 border border-sky-100 rounded-lg p-2 space-y-0.5">
-                    <p>保存方法：{resolvedStorage.storageMethod || '（未設定）'}</p>
-                    <p>{resolvedStorage.shelfLifeType === 'USE_BY' ? '消費期限' : '賞味期限'}：製造日から{resolvedStorage.shelfLifeDays ?? '（未設定）'}日</p>
-                    {resolvedStorage.printComment && <p>印字コメント：{resolvedStorage.printComment}</p>}
-                    {resolvedStorage.daysFromStandard && <p className="text-amber-700">このパターンには期限の日数が無いため、標準の日数を入れています。レシピ編集画面の「保存パターンごとの設定」で日数を入力できます。</p>}
-                  </div>
-                )}
                 {storagePatternId && !recipeId && <p className="field-hint">レシピを選ぶと内容を表示します</p>}
               </div>
             )}
@@ -942,6 +943,23 @@ export default function LabelsPage() {
               <input type="text" inputMode="numeric" pattern="[0-9]*" value={printCount} onChange={e => { setPrintCount(e.target.value); updateLabelStorage('printCount', e.target.value); }}
                 className="field-input" min="1" max="200" />
             </div>
+            {deviceType === 'A4_PRINTER' && (
+              <div>
+                <label className="field-label">印刷開始位置</label>
+                <input type="text" inputMode="numeric" pattern="[0-9]*" value={startPos} onChange={e => { setStartPos(e.target.value); updateLabelStorage('startPos', e.target.value); }}
+                  className="field-input" min="1" placeholder="1（左上から）" />
+                <p className="field-hint">使用済みラベル用紙を使う場合に指定</p>
+              </div>
+            )}
+            </div>
+            {resolvedStorage && (
+              <div className="text-xs text-stone-600 bg-sky-50 border border-sky-100 rounded-lg p-2 space-y-0.5">
+                <p>保存方法：{resolvedStorage.storageMethod || '（未設定）'}</p>
+                <p>{resolvedStorage.shelfLifeType === 'USE_BY' ? '消費期限' : '賞味期限'}：製造日から{resolvedStorage.shelfLifeDays ?? '（未設定）'}日</p>
+                {resolvedStorage.printComment && <p>印字コメント：{resolvedStorage.printComment}</p>}
+                {resolvedStorage.daysFromStandard && <p className="text-amber-700">このパターンには期限の日数が無いため、標準の日数を入れています。レシピ編集画面の「保存パターンごとの設定」で日数を入力できます。</p>}
+              </div>
+            )}
             {printStats?.canUseStockSync && printStats?.stockSyncConfigured && (
               <div>
                 <label className="flex items-center gap-3 cursor-pointer">
@@ -967,7 +985,147 @@ export default function LabelsPage() {
                 </p>
               </div>
             )}
+            {/* ロット番号トレーサビリティ（Proプラン限定・任意入力） */}
+            {printStats?.canUseLotTracking && (
+              <details open={lots.length > 0} className="pt-2 border-t border-stone-200">
+                <summary className="text-sm text-stone-600 cursor-pointer">
+                  使用ロット番号（トレーサビリティ・任意）{lots.length > 0 ? `：${lots.length}件` : ''}
+                  <span className="badge bg-brand-100 text-brand-700 text-[10px] ml-1">Pro</span>
+                </summary>
+                <div className="space-y-3 mt-3">
+                {lots.map((lot, i) => (
+                  <div key={i} className="flex gap-2">
+                    <input type="text" placeholder="食材名（例：小麦粉）" value={lot.ingredientName}
+                      onChange={e => setLots(prev => prev.map((l, idx) => idx === i ? { ...l, ingredientName: e.target.value } : l))}
+                      className="field-input flex-1" />
+                    <input type="text" placeholder="ロット番号" value={lot.lotNumber}
+                      onChange={e => setLots(prev => prev.map((l, idx) => idx === i ? { ...l, lotNumber: e.target.value } : l))}
+                      className="field-input flex-1" />
+                    <button type="button" onClick={() => setLots(prev => prev.filter((_, idx) => idx !== i))}
+                      className="p-2 text-stone-400 hover:text-red-500 flex-shrink-0">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" onClick={() => setLots(prev => [...prev, { ingredientName: '', lotNumber: '' }])}
+                  className="btn-secondary w-full text-sm">
+                  ＋ ロットを追加
+                </button>
+                <p className="text-xs text-stone-400">
+                  ここで入力した内容は「ラベルを生成」時にこの製造バッチの記録として保存されます（プレビューでは保存されません）。
+                  <a href="/dashboard/lots" className="text-brand-600 hover:underline ml-1">過去のロットを検索 →</a>
+                </p>
+                </div>
+              </details>
+            )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap mb-4">
+              <button onClick={handlePreview} disabled={loading || !recipeId}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 border-2 border-brand-500 text-brand-600 hover:bg-brand-50 rounded-xl text-sm font-medium transition-all disabled:opacity-50">
+                <Eye className="w-4 h-4" />1枚プレビュー
+              </button>
+              <button onClick={handleGenerate} disabled={loading || !recipeId}
+                className="btn-primary flex items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-50">
+                {loading ? <><Loader2 className="w-4 h-4 animate-spin" />処理中...</> :
+                  <><RefreshCw className="w-4 h-4" />ラベルを生成</>}
+              </button>
+              {generated && (
+                <button onClick={handlePrint}
+                  title={printReady ? undefined : '「1枚プレビュー」の内容は確認用です。印刷する前に「ラベルを生成」を押してください'}
+                  className={`btn-primary flex items-center gap-1.5 px-3 py-2 text-sm ${printReady ? '' : 'opacity-50'}`}>
+                  <Printer className="w-4 h-4" />
+                  印刷する
+                </button>
+              )}
+              {/* b-PAC印刷（Windows＋Brother QL-820NWB限定）。設定画面でテンプレートパスを
+                  入力したユーザーにのみ表示する任意機能。ラベルプリンタ選択時のみ意味があるため
+                  deviceType === 'LABEL_PRINTER' でも絞り込む。 */}
+              {generated && bpacTemplatePath && deviceType === 'LABEL_PRINTER' && labelLang === 'ja' && (
+                <button onClick={handleBpacPrint} disabled={bpacPrinting}
+                  title={printReady ? 'b-PAC経由でBrotherプリンターに不定長印刷します' : '印刷する前に「ラベルを生成」を押してください'}
+                  className={`btn-secondary flex items-center gap-1.5 px-3 py-2 text-sm disabled:opacity-50 ${printReady ? '' : 'opacity-50'}`}>
+                  {bpacPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Usb className="w-4 h-4" />}
+                  b-PAC印刷
+                </button>
+              )}
+            </div>
+
+            {inputsChanged && (
+              <div className="alert-warning mb-4">
+                <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+                <p className="text-sm">印刷内容を変更しましたが、下のラベルにはまだ反映されていません。{printReady ? '印刷する前に「ラベルを生成」を押し直してください。' : '「1枚プレビュー」か「ラベルを生成」を押すと反映されます。'}</p>
+              </div>
+            )}
+
+            {warnings.length > 0 && (
+              <div className="alert-warning mb-4">
+                <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+                <div>
+                  <p className="font-medium">確認が必要な項目があります</p>
+                  <ul className="text-sm mt-1 space-y-0.5">
+                    {warnings.map((w, i) => <li key={i}>• {w}</li>)}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {generated && previewHtml ? (
+              <div className="border border-cream-200 rounded-xl overflow-hidden bg-white">
+                <div className="flex items-center gap-3 px-4 py-2 border-b border-cream-200 bg-cream-50">
+                  <span className="text-xs text-stone-500">ズーム</span>
+                  <input type="range" min="50" max="200" value={zoom} onChange={e => setZoom(Number(e.target.value))} className="flex-1" />
+                  <span className="text-xs text-stone-600 w-12 text-right">{zoom}%</span>
+                  <button onClick={() => setZoom(100)} className="text-xs text-brand-600 hover:underline">リセット</button>
+                </div>
+                <div style={{ overflow: 'hidden' }}>
+                <iframe
+                  ref={iframeRef}
+                  srcDoc={previewHtml}
+                  className="w-full"
+                  style={{ height: '600px', transform: `scale(${zoom/100})`, transformOrigin: 'top left', width: `${10000/zoom}%` }}
+                  title="ラベルプレビュー"
+                />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-48 text-stone-400">
+                <Printer className="w-12 h-12 mb-3 opacity-30" />
+                <p className="text-sm">レシピを選んで「1枚プレビュー」か「ラベルを生成」を押してください</p>
+              </div>
+            )}
           </div>
+
+          {generated && (
+            <div className="alert-info">
+              <Info className="w-5 h-5 flex-shrink-0" />
+              <div className="text-sm">
+                <p className="font-medium mb-1">印刷方法</p>
+                <p>「印刷する」でブラウザの印刷画面が開きます。<strong>余白：なし・倍率：100%・ヘッダーとフッター：オフ</strong>で印刷してください。</p>
+                <p className="mt-1">{deviceType === 'LABEL_PRINTER' ? 'ラベルプリンタは、プリンタ本体側の用紙サイズもラベルと同じにしておく必要があります。' : 'A4ラベル用紙は、先に普通紙で1枚試し刷りして位置を確認すると安心です。'}</p>
+                <button type="button" onClick={() => setShowPrintGuide(true)} className="mt-1 text-brand-600 hover:underline">詳しい手順（印刷手順ガイド）を見る</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ============ 用紙・書式の設定 ============ */}
+        <div className="pt-2">
+          <h2 className="text-lg font-bold text-stone-800 font-display">用紙・書式の設定</h2>
+          <p className="text-stone-500 text-sm mt-0.5">一度決めれば次回もそのまま使われます。変更したら、上の「1枚プレビュー」で確認してください。</p>
+        </div>
+        {/* 以前は左右分割（設定|プレビュー）にしていたため、ブラウザ幅がそれほど広くない
+            環境（タブレット並みの画面でブラウザと横並び表示、等）では、設定側の実質幅が
+            さらに半分になり、カード1枚がとても細くなって見づらかった。
+            左右分割自体をやめ、設定パネルは常に画面の全幅を使う。
+            以前はCSSのcolumns-2で自動的に左右へ振り分けていたが、「プリンタ設定」カードが
+            突出して長いため自動バランスだと片方の列だけ極端に長くなりがちだった。
+            そこで、長いカード（デザインテンプレート・プリンタ設定）を右カラムに、
+            それ以外（表示項目設定・ロゴ/QR/バーコード）を左カラムに固定している（sm以上）。
+            sm未満（スマホ縦）は1カラムに戻る。 */}
+        <div className="grid sm:grid-cols-2 sm:gap-5 gap-4 sm:items-start">
+          {/* 左カラム：表示項目・ロゴ/QR/バーコード */}
+          <div className="space-y-4">
 
           {/* 表示設定 */}
           <div className="card space-y-3">
@@ -1067,38 +1225,6 @@ export default function LabelsPage() {
             )}
           </div>
 
-          {/* ロット番号トレーサビリティ（Proプラン限定・任意入力） */}
-          {printStats?.canUseLotTracking && (
-            <div className="card space-y-3">
-              <h2 className="section-title flex items-center gap-2">
-                <History className="w-5 h-5 text-brand-500" />
-                使用ロット番号（トレーサビリティ・任意）
-                <span className="badge bg-brand-100 text-brand-700 text-[10px] ml-1">Pro</span>
-              </h2>
-              {lots.map((lot, i) => (
-                <div key={i} className="flex gap-2">
-                  <input type="text" placeholder="食材名（例：小麦粉）" value={lot.ingredientName}
-                    onChange={e => setLots(prev => prev.map((l, idx) => idx === i ? { ...l, ingredientName: e.target.value } : l))}
-                    className="field-input flex-1" />
-                  <input type="text" placeholder="ロット番号" value={lot.lotNumber}
-                    onChange={e => setLots(prev => prev.map((l, idx) => idx === i ? { ...l, lotNumber: e.target.value } : l))}
-                    className="field-input flex-1" />
-                  <button type="button" onClick={() => setLots(prev => prev.filter((_, idx) => idx !== i))}
-                    className="p-2 text-stone-400 hover:text-red-500 flex-shrink-0">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-              <button type="button" onClick={() => setLots(prev => [...prev, { ingredientName: '', lotNumber: '' }])}
-                className="btn-secondary w-full text-sm">
-                ＋ ロットを追加
-              </button>
-              <p className="text-xs text-stone-400">
-                ここで入力した内容は「ラベルを生成」時にこの製造バッチの記録として保存されます（プレビューでは保存されません）。
-                <a href="/dashboard/lots" className="text-brand-600 hover:underline ml-1">過去のロットを検索 →</a>
-              </p>
-            </div>
-          )}
           </div>
 
           {/* 右カラム：デザインテンプレート・プリンタ設定（プリンタ設定が長いため分離） */}
@@ -1248,8 +1374,8 @@ export default function LabelsPage() {
                     <input type="text" inputMode="numeric" pattern="[0-9]*" value={a4Rows} onChange={e => { setA4Rows(e.target.value); updateLabelStorage('a4Rows', e.target.value); }} className="field-input" min="1" max="10" />
                   </div>
                 </div>
-                <details open={!!(a4SealW || a4SealH || Number(a4ColGap) || Number(a4RowGap) || Number(startPos) > 1)} className="pt-2 border-t border-stone-200">
-                  <summary className="text-sm text-stone-600 cursor-pointer">用紙の細かい寸法（位置がずれるとき・途中から使うとき）</summary>
+                <details open={!!(a4SealW || a4SealH || Number(a4ColGap) || Number(a4RowGap))} className="pt-2 border-t border-stone-200">
+                  <summary className="text-sm text-stone-600 cursor-pointer">用紙の細かい寸法（位置がずれるとき）</summary>
                   <div className="space-y-3 mt-2">
                 <div>
                   <label className="field-label">ラベル1枚のサイズ（任意・mm）</label>
@@ -1294,12 +1420,6 @@ export default function LabelsPage() {
                   </div>
                 </div>
                 <p className="text-xs text-stone-400">右余白・下余白はシールサイズから自動計算されます</p>
-                <div>
-                  <label className="field-label">印刷開始位置</label>
-                  <input type="text" inputMode="numeric" pattern="[0-9]*" value={startPos} onChange={e => { setStartPos(e.target.value); updateLabelStorage('startPos', e.target.value); }}
-                    className="field-input" min="1" placeholder="1（左上から）" />
-                  <p className="field-hint">使用済みラベル用紙を使う場合に指定</p>
-                </div>
                   </div>
                 </details>
               </div>
@@ -1401,99 +1521,6 @@ export default function LabelsPage() {
           </div>
         </div>
 
-        {/* ============ プレビュー（設定パネルの下に全幅で表示） ============ */}
-        {/* 操作ボタン（1枚プレビュー／ラベルを生成／印刷する）は、以前は左側の設定パネルの
-            一番下にあり、プレビュー結果から離れていて分かりにくかったため、
-            プレビュー表示のすぐ上にまとめて配置している。 */}
-        <div className="space-y-4">
-          <div className="card min-h-64">
-            <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-              <h2 className="section-title mb-0 flex items-center gap-2">
-                <Eye className="w-5 h-5 text-brand-500" />
-                プレビュー
-              </h2>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button onClick={handlePreview} disabled={loading || !recipeId}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 border-2 border-brand-500 text-brand-600 hover:bg-brand-50 rounded-xl text-sm font-medium transition-all disabled:opacity-50">
-                  <Eye className="w-4 h-4" />1枚プレビュー
-                </button>
-                <button onClick={handleGenerate} disabled={loading || !recipeId}
-                  className="btn-primary flex items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-50">
-                  {loading ? <><Loader2 className="w-4 h-4 animate-spin" />処理中...</> :
-                    <><RefreshCw className="w-4 h-4" />ラベルを生成</>}
-                </button>
-                {generated && (
-                  <button onClick={handlePrint}
-                    title={printReady ? undefined : '「1枚プレビュー」の内容は確認用です。印刷する前に「ラベルを生成」を押してください'}
-                    className={`btn-primary flex items-center gap-1.5 px-3 py-2 text-sm ${printReady ? '' : 'opacity-50'}`}>
-                    <Printer className="w-4 h-4" />
-                    印刷する
-                  </button>
-                )}
-                {/* b-PAC印刷（Windows＋Brother QL-820NWB限定）。設定画面でテンプレートパスを
-                    入力したユーザーにのみ表示する任意機能。ラベルプリンタ選択時のみ意味があるため
-                    deviceType === 'LABEL_PRINTER' でも絞り込む。 */}
-                {generated && bpacTemplatePath && deviceType === 'LABEL_PRINTER' && labelLang === 'ja' && (
-                  <button onClick={handleBpacPrint} disabled={bpacPrinting}
-                    title={printReady ? 'b-PAC経由でBrotherプリンターに不定長印刷します' : '印刷する前に「ラベルを生成」を押してください'}
-                    className={`btn-secondary flex items-center gap-1.5 px-3 py-2 text-sm disabled:opacity-50 ${printReady ? '' : 'opacity-50'}`}>
-                    {bpacPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Usb className="w-4 h-4" />}
-                    b-PAC印刷
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {warnings.length > 0 && (
-              <div className="alert-warning mb-4">
-                <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-                <div>
-                  <p className="font-medium">確認が必要な項目があります</p>
-                  <ul className="text-sm mt-1 space-y-0.5">
-                    {warnings.map((w, i) => <li key={i}>• {w}</li>)}
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            {generated && previewHtml ? (
-              <div className="border border-cream-200 rounded-xl overflow-hidden bg-white">
-                <div className="flex items-center gap-3 px-4 py-2 border-b border-cream-200 bg-cream-50">
-                  <span className="text-xs text-stone-500">ズーム</span>
-                  <input type="range" min="50" max="200" value={zoom} onChange={e => setZoom(Number(e.target.value))} className="flex-1" />
-                  <span className="text-xs text-stone-600 w-12 text-right">{zoom}%</span>
-                  <button onClick={() => setZoom(100)} className="text-xs text-brand-600 hover:underline">リセット</button>
-                </div>
-                <div style={{ overflow: 'hidden' }}>
-                <iframe
-                  ref={iframeRef}
-                  srcDoc={previewHtml}
-                  className="w-full"
-                  style={{ height: '600px', transform: `scale(${zoom/100})`, transformOrigin: 'top left', width: `${10000/zoom}%` }}
-                  title="ラベルプレビュー"
-                />
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-48 text-stone-400">
-                <Printer className="w-12 h-12 mb-3 opacity-30" />
-                <p className="text-sm">上のパネルで設定してラベルを生成してください</p>
-              </div>
-            )}
-          </div>
-
-          {generated && (
-            <div className="alert-info">
-              <Info className="w-5 h-5 flex-shrink-0" />
-              <div className="text-sm">
-                <p className="font-medium mb-1">印刷方法</p>
-                <p>「印刷する」でブラウザの印刷画面が開きます。<strong>余白：なし・倍率：100%・ヘッダーとフッター：オフ</strong>で印刷してください。</p>
-                <p className="mt-1">{deviceType === 'LABEL_PRINTER' ? 'ラベルプリンタは、プリンタ本体側の用紙サイズもラベルと同じにしておく必要があります。' : 'A4ラベル用紙は、先に普通紙で1枚試し刷りして位置を確認すると安心です。'}</p>
-                <button type="button" onClick={() => setShowPrintGuide(true)} className="mt-1 text-brand-600 hover:underline">詳しい手順（印刷手順ガイド）を見る</button>
-              </div>
-            </div>
-          )}
-        </div>
       {showPrintGuide && <PrintGuide deviceType={deviceType} onClose={() => setShowPrintGuide(false)} />}
       </div>
     </div>

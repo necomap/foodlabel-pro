@@ -464,8 +464,8 @@ function CategoriesTab() {
 type PresetRow = { id: string; name: string; storageMethod: string; storageMethodEn: string; printComment: string; shelfLifeType: ''|'BEST_BEFORE'|'USE_BY'; shelfLifeDays: string };
 const toRow = (p: StoragePreset): PresetRow => ({ id: p.id, name: p.name, storageMethod: p.storageMethod ?? '', storageMethodEn: p.storageMethodEn ?? '', printComment: p.printComment ?? '', shelfLifeType: p.shelfLifeType ?? '', shelfLifeDays: p.shelfLifeDays != null ? String(p.shelfLifeDays) : '' });
 const EXAMPLES: Array<Omit<PresetRow,'id'>> = [
-  { name: '冷蔵発送', storageMethod: '要冷蔵（10℃以下）で保存してください。', storageMethodEn: 'Keep refrigerated (10°C or below).', printComment: '', shelfLifeType: '', shelfLifeDays: '' },
-  { name: '冷凍発送', storageMethod: '要冷凍（-18℃以下）で保存してください。', storageMethodEn: 'Keep frozen (-18°C or below).', printComment: '解凍後はお早めにお召し上がりください。', shelfLifeType: '', shelfLifeDays: '' },
+  { name: '冷蔵発送', storageMethod: '要冷蔵(10℃以下)', storageMethodEn: 'Keep refrigerated (10°C or below).', printComment: '', shelfLifeType: '', shelfLifeDays: '' },
+  { name: '冷凍発送', storageMethod: '要冷凍(-18℃以下)', storageMethodEn: 'Keep frozen (-18°C or below).', printComment: '解凍後はお早めにお召し上がりください。', shelfLifeType: '', shelfLifeDays: '' },
 ];
 
 function StoragePresetsTab() {

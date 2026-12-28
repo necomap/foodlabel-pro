@@ -422,7 +422,8 @@ export function checkMasterAllergens(ingredientName: string, masterAllergens: st
 }
 
 // 複合原材料であることが多い食材名（内訳の登録漏れの注意喚起用）
-const LIKELY_COMPOSITE_WORDS = ['チョコ', 'あん', '餡', 'ジャム', 'マーガリン', 'ショートニング', 'カスタード', 'ソース', 'ケチャップ',
+// 2026-12-28: 「ショートニング」を外した（行政の表示例でも内訳なしの単独の原材料名として書かれているため）
+const LIKELY_COMPOSITE_WORDS = ['チョコ', 'あん', '餡', 'ジャム', 'マーガリン', 'カスタード', 'ソース', 'ケチャップ',
   'マヨネーズ', 'ミックス', 'フィリング', 'ガナッシュ', 'プラリネ', 'クッキー', 'ビスケット', 'コーンフレーク', 'ホイップ', 'フラワーペースト', 'ドレッシング', 'ルウ', 'ルー'];
 export function isLikelyComposite(ingredientName: string): boolean {
   return LIKELY_COMPOSITE_WORDS.some(w => ingredientName.includes(w));

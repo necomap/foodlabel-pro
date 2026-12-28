@@ -18,6 +18,7 @@ import { prisma } from '@/lib/db';
 import { generateLabelHtml, generateMultiLabelHtml, getDefaultDisplaySettings } from '@/lib/label';
 import { labelConfigSchema, resolveShopInfo, buildRecipeLabel } from '@/lib/label-build';
 import { deductStockForPrint } from '@/lib/stock-sync';
+import { allocateReprints, consumeReprints, labelContentKey, parseReprintMode } from '@/lib/reprint';
 import type { LabelConfig, LabelContent } from '@/types';
 
 // 一度に扱える上限（極端に大きなHTMLでブラウザが固まるのを防ぐ安全弁）
@@ -65,26 +66,7 @@ export async function POST(request: Request) {
     }
   }
 
-  // プランの月間印刷枚数上限（合計枚数で判定。プレビューはカウントしない）
   const limits = getPlanLimits(session.user.plan ?? 'free');
-  if (limits.maxLabelPrints !== Infinity && !isPreview) {
-    const firstOfMonth = startOfMonthJST();
-    const printCounts = await prisma.$queryRaw`
-      SELECT COALESCE(SUM("printCount"), 0) as total
-      FROM label_print_logs
-      WHERE "userId" = ${session.user.id}
-      AND "createdAt" >= ${firstOfMonth}
-    ` as any[];
-    const monthlyCount = Number(printCounts[0]?.total ?? 0);
-    if (monthlyCount + totalCount > limits.maxLabelPrints) {
-      const remaining = Math.max(0, limits.maxLabelPrints - monthlyCount);
-      return NextResponse.json({
-        success: false,
-        error: `フリープランの月間印刷上限（${limits.maxLabelPrints}枚）を超えます（今回${totalCount}枚・残り${remaining}枚）。枚数を減らすか、スタンダードプランにアップグレードしてください。`,
-        upgradeRequired: true,
-      }, { status: 403 });
-    }
-  }
 
   // 店舗情報は全レシピ共通なので1回だけ取得
   const shopInfo = await resolveShopInfo(session.user.id, common.shopId);
@@ -115,6 +97,44 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: '印刷できるレシピがありません（削除された可能性があります）' }, { status: 404 });
   }
 
+  // 2026-12-29: 刷り直しの判定（lib/reprint.ts）。counted＝レシピごとの、印刷枚数・在庫に数える枚数
+  const contentKeys = built.map(b => labelContentKey(b.content));
+  const printTotal = built.reduce((sum, b) => sum + b.count, 0);
+  let counted = built.map(b => b.count);
+  if (!isPreview) {
+    const reprintMode = parseReprintMode(body.reprint);
+    const reprint = reprintMode === 'no' ? null
+      : await allocateReprints(session.user.id, built.map((b, i) => ({ recipeId: b.recipeId, contentKey: contentKeys[i], count: b.count })));
+    if (reprintMode === 'ask' && reprint && reprint.totalFree > 0) {
+      return NextResponse.json({ success: true, data: { reprintChoice: { free: reprint.totalFree, total: printTotal } } });
+    }
+    if (reprintMode === 'yes' && reprint) counted = built.map((b, i) => b.count - reprint.free[i]);
+
+    // プランの月間印刷枚数上限（合計枚数で判定。プレビュー・刷り直し分はカウントしない）
+    const countedTotal = counted.reduce((sum, n) => sum + n, 0);
+    if (limits.maxLabelPrints !== Infinity && countedTotal > 0) {
+      const firstOfMonth = startOfMonthJST();
+      const printCounts = await prisma.$queryRaw`
+        SELECT COALESCE(SUM("printCount"), 0) as total
+        FROM label_print_logs
+        WHERE "userId" = ${session.user.id}
+        AND "createdAt" >= ${firstOfMonth}
+      ` as any[];
+      const monthlyCount = Number(printCounts[0]?.total ?? 0);
+      if (monthlyCount + countedTotal > limits.maxLabelPrints) {
+        const remaining = Math.max(0, limits.maxLabelPrints - monthlyCount);
+        return NextResponse.json({
+          success: false,
+          error: `フリープランの月間印刷上限（${limits.maxLabelPrints}枚）を超えます（今回${countedTotal}枚・残り${remaining}枚）。枚数を減らすか、スタンダードプランにアップグレードしてください。`,
+          upgradeRequired: true,
+        }, { status: 403 });
+      }
+    }
+    if (reprintMode === 'yes' && reprint && !(await consumeReprints(session.user.id, reprint.uses))) {
+      return NextResponse.json({ success: false, error: '刷り直しできる枚数が変わりました。もう一度印刷してください' }, { status: 409 });
+    }
+  }
+
   // 用紙・フォントなどは全レシピ共通なので、最初のレシピの設定で面付けする
   const html = generateMultiLabelHtml(built.map(b => ({ content: b.content, count: b.count })), built[0].labelConfig, isPreview);
 
@@ -122,6 +142,7 @@ export async function POST(request: Request) {
   if (!isPreview) {
     for (let i = 0; i < built.length; i++) {
       const b = built[i];
+      if (counted[i] === 0) continue;   // 全部が刷り直しのレシピは、元の印刷の記録があるので残さない
       // 印刷履歴（レシピごと）。保存するHTMLはそのレシピ単体のもの（1件ずつ印刷したときと同じ形）
       try {
         await prisma.label.create({
@@ -130,7 +151,7 @@ export async function POST(request: Request) {
             shopId:          common.shopId,
             userId:          session.user.id,
             manufactureDate: new Date(common.manufactureDate),
-            printCount:      b.count,
+            printCount:      counted[i],
             fontSizePt:      common.fontSizePt,
             deviceType:      common.deviceType,
             labelWidthMm:    common.labelWidthMm,
@@ -148,8 +169,8 @@ export async function POST(request: Request) {
       // 印刷ログ（月間枚数のカウント元）
       try {
         await prisma.$executeRaw`
-          INSERT INTO label_print_logs ("userId", "recipeId", "printCount", "createdAt")
-          VALUES (${session.user.id}, ${b.recipeId}, ${b.count}, NOW())
+          INSERT INTO label_print_logs ("userId", "recipeId", "printCount", "contentKey", "createdAt")
+          VALUES (${session.user.id}, ${b.recipeId}, ${counted[i]}, ${contentKeys[i]}, NOW())
         `;
       } catch (e) { console.warn('print log error:', e); }
     }
@@ -162,11 +183,13 @@ export async function POST(request: Request) {
           select: { haccpStoreCode: true, inventoryUserId: true },
         });
         if (userRow) {
-          for (const b of built) {
+          for (let i = 0; i < built.length; i++) {
+            const b = built[i];
+            if (counted[i] === 0) continue;
             try {
               const result = await deductStockForPrint(userRow, {
                 recipeName: b.recipe.name,
-                printCount: b.count,
+                printCount: counted[i],
                 unitCount:  b.recipe.unitCount,
                 ingredients: b.recipe.ingredients.map(ing => ({
                   name:   ing.ingredient?.name || ing.ingredientNameOverride || '（材料名未設定）',
@@ -188,7 +211,8 @@ export async function POST(request: Request) {
       html,
       warnings,
       missing,
-      totalCount: built.reduce((s, b) => s + b.count, 0),
+      totalCount: printTotal,
+      notCounted: isPreview ? 0 : printTotal - counted.reduce((sum, n) => sum + n, 0),
       // b-PAC印刷用（レシピごとの構造化データ）
       items: built.map(b => ({ recipeId: b.recipeId, recipeName: b.recipeName, count: b.count, expiryDate: b.expiryDate, content: b.content })),
       stockSync,

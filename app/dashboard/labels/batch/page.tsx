@@ -20,7 +20,9 @@ import toast from 'react-hot-toast';
 import type { LabelContent } from '@/types';
 import { loadStoredLabelSettings, type StoredLabelSettings } from '@/lib/label-settings';
 import { printHtmlDocument } from '@/lib/print-html';
-import { printFoodLabel } from '@/lib/bpac-print';
+import { printFoodLabel, checkBpacReady } from '@/lib/bpac-print';
+import { useReprintDialog } from '@/components/label/ReprintDialog';
+import { parseBpacTemplates, layoutForRecipe } from '@/lib/bpac-templates';
 import { resolveStoragePattern, type StoragePreset, type StorageVariant, type StorageBase } from '@/lib/storage-pattern';
 
 interface RecipeOption { id: string; name: string; variationName: string | null; shelfLifeDays: number | null; shelfLifeType: string; }
@@ -73,7 +75,6 @@ function BatchLabelInner() {
   const [loading, setLoading] = useState(false);
   const [html, setHtml] = useState('');
   const [printReady, setPrintReady] = useState(false);   // isPreview:false で生成した印刷用HTMLのときだけ true
-  const [resultItems, setResultItems] = useState<BatchResultItem[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [zoom, setZoom] = useState(100);
 
@@ -81,6 +82,11 @@ function BatchLabelInner() {
   const [deductStock, setDeductStock] = useState(true);
   const [bpacTemplatePath, setBpacTemplatePath] = useState('');
   const [bpacPrinting, setBpacPrinting] = useState(false);
+  // 2026-12-29: レイアウト（.lbx）。空ならレシピごとに、ラベル印刷画面で最後に選んだものを使う
+  const bpacTemplates = useMemo(() => parseBpacTemplates(bpacTemplatePath), [bpacTemplatePath]);
+  const [bpacLayout, setBpacLayout] = useState('');
+  const [previewShown, setPreviewShown] = useState(false);   // いまの内容のプレビュー（警告つき）をすでに見たか
+  const { askReprint, reprintDialog } = useReprintDialog();  // 刷り直しの確認（lib/reprint.ts）
 
   // 保存パターン（2026-12-16）
   const [presets, setPresets] = useState<StoragePreset[]>([]);
@@ -195,7 +201,7 @@ function BatchLabelInner() {
   }, [rows, mfgDate, setName]);
 
   // 内容を変えたら、生成済みのHTMLは古くなるので印刷できないようにする
-  const invalidate = () => { setPrintReady(false); setResultItems([]); };
+  const invalidate = () => { setPrintReady(false); setPreviewShown(false); };
 
   const updateRow = (key: string, patch: Partial<Row>) => {
     setRows(prev => prev.map(r => r.key === key ? { ...r, ...patch } : r));
@@ -300,13 +306,14 @@ function BatchLabelInner() {
     return null;
   };
 
-  const generate = async (isPreview: boolean) => {
+  // 2026-12-29: 印刷ボタンから続けて使えるよう、作った結果を返す（失敗・中止は null）
+  const generate = async (isPreview: boolean, opts: { quiet?: boolean; skipFontCheck?: boolean } = {}): Promise<{ html: string; items: BatchResultItem[]; warnings: string[] } | null> => {
     const err = validate();
-    if (err) { toast.error(err); return; }
+    if (err) { toast.error(err); return null; }
     const s = loadStoredLabelSettings();   // 直前にラベル印刷画面で変えた設定も反映する
     setSettings(s);
-    if (!isPreview && s.fontSizePt < s.legalMinFontPt) {
-      if (!confirm(`フォントサイズ${s.fontSizePt}ptは、法令上の下限（${s.legalMinFontPt}pt）を下回っています。\n続けますか？`)) return;
+    if (!isPreview && !opts.skipFontCheck && s.fontSizePt < s.legalMinFontPt) {
+      if (!confirm(`フォントサイズ${s.fontSizePt}ptは、法令上の下限（${s.legalMinFontPt}pt）を下回っています。\n続けますか？`)) return null;
     }
     setLoading(true);
     try {
@@ -317,38 +324,65 @@ function BatchLabelInner() {
         deductStock: !isPreview && deductStock,
         items: rows.map(r => ({ recipeId: r.recipeId, count: parseInt(r.count) || 1, expiryDate: r.expiryDate, storagePatternId: r.patternId || undefined })),
       };
-      const res = await fetch('/api/labels/generate-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      const d = await res.json();
-      if (!d.success) { toast.error(d.error ?? 'ラベル生成に失敗しました'); return; }
+      const post = (reprint: 'ask' | 'yes' | 'no') => fetch('/api/labels/generate-batch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, reprint }),
+      }).then(r => r.json());
+      let d = await post(isPreview ? 'no' : 'ask');
+      if (d.success && d.data.reprintChoice) {
+        const answer = await askReprint(d.data.reprintChoice);
+        if (!answer) return null;
+        d = await post(answer);
+      }
+      if (!d.success) { toast.error(d.error ?? 'ラベル生成に失敗しました'); return null; }
       setHtml(d.data.html);
       setWarnings(d.data.warnings ?? []);
       setPrintReady(!isPreview);
-      setResultItems(isPreview ? [] : (d.data.items ?? []));
+      setPreviewShown(true);
+      if (d.data.notCounted > 0) toast.success(`刷り直しの${d.data.notCounted}枚は印刷枚数に数えません`);
       if ((d.data.missing ?? []).length > 0) toast.error(`${d.data.missing.length}件のレシピが見つからなかったため除外しました`);
-      if (d.data.warnings?.length > 0) toast.error(`${d.data.warnings.length}件の警告があります（内容を確認してください）`);
-      else toast.success(isPreview ? 'プレビューを作りました（印刷枚数にカウントされません）' : `${d.data.totalCount}枚のラベルを生成しました。「印刷する」を押してください`);
+      if (isPreview && !opts.quiet) {
+        if (d.data.warnings?.length > 0) toast.error(`${d.data.warnings.length}件の警告があります（内容を確認してください）`);
+        else toast.success('プレビューを作りました（印刷枚数にカウントされません）');
+      }
       for (const ss of (d.data.stockSync ?? []) as Array<{ recipeName: string; result: any }>) {
         if (ss.result?.attempted && !ss.result.ok) toast.error(`【${ss.recipeName}】在庫の差し引きに失敗しました: ${ss.result.error ?? '不明なエラー'}`);
       }
       const okCount = (d.data.stockSync ?? []).filter((x: any) => x.result?.attempted && x.result.ok).length;
       if (okCount > 0) toast.success(`${okCount}件のレシピの在庫を差し引きました`);
       if (!isPreview) fetch('/api/labels/print-stats').then(r => r.json()).then(x => { if (x.success) setPrintStats(x.data); }).catch(() => {});
-    } catch { toast.error('通信エラーが発生しました'); }
+      return { html: d.data.html, items: d.data.items ?? [], warnings: d.data.warnings ?? [] };
+    } catch { toast.error('通信エラーが発生しました'); return null; }
     finally { setLoading(false); }
   };
 
-  const handlePrint = () => {
-    if (!printReady || !html) { toast.error('プレビューは確認用です。先に「ラベルを生成」を押してください'); return; }
-    printHtmlDocument(html);
+  // 印刷ボタン1回で、警告の確認 → 印刷用ラベルの生成（枚数カウント・在庫差し引き）→ 印刷 まで進める。
+  // 30分以内に同じ内容を印刷していたら、generateの中で刷り直しかどうかを確認する
+  const prepare = async (skipFontCheck: boolean) => {
+    if (!previewShown) {
+      const p = await generate(true, { quiet: true });
+      if (!p) return null;
+      if (p.warnings.length > 0 && !confirm(`確認が必要な項目が${p.warnings.length}件あります。\n\n${p.warnings.slice(0, 6).map(w => `・${w}`).join('\n')}${p.warnings.length > 6 ? `\nほか${p.warnings.length - 6}件` : ''}\n\nこのまま印刷しますか？`)) return null;
+    }
+    return generate(false, { skipFontCheck });
+  };
+
+  const handlePrint = async () => {
+    const r = await prepare(false);
+    if (r) printHtmlDocument(r.html);
   };
 
   const handleBpacPrint = async () => {
-    if (!printReady || resultItems.length === 0) { toast.error('先に「ラベルを生成」を押してください'); return; }
+    // 使えない状態なら、数える前に止める
+    const ready = await checkBpacReady(rows.map(r => bpacLayout || layoutForRecipe(r.recipeId, bpacTemplates)));
+    if (!ready.success) { toast.error(ready.error ?? 'b-PAC印刷に失敗しました'); return; }
+    const job = await prepare(true);
+    if (!job) return;
+    if (job.items.length === 0) { toast.error('印刷するラベルがありません'); return; }
     setBpacPrinting(true);
     try {
       let done = 0;
-      for (const it of resultItems) {
-        const r = await printFoodLabel(bpacTemplatePath, it.content, it.count);
+      for (const it of job.items) {
+        const r = await printFoodLabel(bpacLayout || layoutForRecipe(it.recipeId, bpacTemplates), it.content, it.count);
         if (!r.success) { toast.error(`【${it.recipeName}】${r.error ?? 'b-PAC印刷に失敗しました'}（${done}件目まで印刷済み）`); return; }
         done++;
       }
@@ -532,33 +566,34 @@ function BatchLabelInner() {
           </label>
         )}
 
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => generate(true)} disabled={loading || rows.length === 0} className="btn-secondary flex items-center gap-2 disabled:opacity-50">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Eye className="w-4 h-4" />}プレビュー（カウントされません）
-          </button>
-          <button onClick={() => generate(false)} disabled={loading || rows.length === 0} className="btn-primary flex items-center gap-2 disabled:opacity-50">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}ラベルを生成（{totalCount}枚）
-          </button>
-          {printReady && (
-            <button onClick={handlePrint} className="btn-primary flex items-center gap-2 bg-green-600 hover:bg-green-700">
-              <Printer className="w-4 h-4" />印刷する
+        <div className="flex flex-wrap items-end gap-2">
+          {bpacAvailable && bpacTemplates.length > 1 && (
+            <div className="w-full sm:w-72">
+              <label className="field-label">b-PACのレイアウト</label>
+              <select value={bpacLayout} onChange={e => setBpacLayout(e.target.value)} className="field-select">
+                <option value="">レシピごとに前回選んだもの</option>
+                {bpacTemplates.map(t => <option key={t.path} value={t.path}>全部「{t.name}」で印刷</option>)}
+              </select>
+            </div>
+          )}
+          {bpacAvailable && bpacTemplates.length > 0 && (
+            <button onClick={handleBpacPrint} disabled={loading || bpacPrinting || rows.length === 0} className="btn-primary flex items-center gap-2 disabled:opacity-50">
+              {loading || bpacPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Usb className="w-4 h-4" />}b-PAC印刷（{totalCount}枚）
             </button>
           )}
-          {bpacAvailable && bpacTemplatePath && (
-            <button onClick={handleBpacPrint} disabled={bpacPrinting || !printReady} title={printReady ? '' : '先に「ラベルを生成」を押してください'}
-              className="btn-secondary flex items-center gap-2 disabled:opacity-50">
-              {bpacPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Usb className="w-4 h-4" />}b-PAC印刷
-            </button>
-          )}
+          <button onClick={handlePrint} disabled={loading || bpacPrinting || rows.length === 0}
+            className={`${bpacAvailable && bpacTemplates.length > 0 ? 'btn-secondary' : 'btn-primary'} flex items-center gap-2 disabled:opacity-50`}>
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}{bpacAvailable && bpacTemplates.length > 0 ? '普通の印刷' : `印刷する（${totalCount}枚）`}
+          </button>
+          <button onClick={() => generate(true)} disabled={loading || bpacPrinting || rows.length === 0} className="btn-secondary flex items-center gap-2 disabled:opacity-50">
+            <Eye className="w-4 h-4" />プレビュー
+          </button>
         </div>
-        {bpacAvailable && bpacTemplatePath && !printReady && (
-          <p className="text-xs text-stone-400">b-PAC印刷は「ラベルを生成」のあとに押せるようになります（レシピごとに順番に印刷します）。</p>
-        )}
         {bpacAvailable && !bpacTemplatePath && (
           <p className="text-xs text-stone-400">b-PACで印刷するには、<Link href="/dashboard/settings" className="text-brand-600 hover:underline">設定</Link>の「b-PACラベル印刷の設定」でテンプレートファイルのパスを入力してください。</p>
         )}
         {settings?.deviceType === 'LABEL_PRINTER' && settings.payload.language === 'en' && bpacTemplatePath && (
-          <p className="text-xs text-stone-400">英語の補助ラベルはb-PAC印刷に対応していません（ブラウザの「印刷する」をお使いください）。</p>
+          <p className="text-xs text-stone-400">英語の補助ラベルはb-PAC印刷に対応していません（「印刷する」をお使いください）。</p>
         )}
       </div>
 
@@ -585,6 +620,7 @@ function BatchLabelInner() {
           </div>
         </div>
       )}
+      {reprintDialog}
     </div>
   );
 }

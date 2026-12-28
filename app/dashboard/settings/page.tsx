@@ -187,12 +187,13 @@ function ProfileTab() {
 
       <h2 className="section-title flex items-center gap-2"><Printer className="w-4 h-4 text-stone-500" />b-PACラベル印刷の設定（任意）</h2>
       <p className="text-sm text-stone-500 -mt-2">
-        Windows＋Brother b-PAC Extensionを導入済みの場合のみ使う設定です。P-touch Editorで作成したテンプレート（.lbx）ファイルのパスを入力すると、ラベル印刷画面に「b-PAC印刷」ボタンが表示されます。未入力の場合、このボタンは表示されません。
+        Windows＋Brother b-PAC Extensionを導入済みの場合のみ使う設定です。P-touch Editorで作成したレイアウト（.lbxファイル）のパスを入力すると、ラベル印刷画面に「b-PAC印刷」ボタンが表示されます。未入力の場合、このボタンは表示されません。
       </p>
       <div>
-        <label className="field-label">テンプレートファイル（.lbx）のパス</label>
-        <input type="text" value={profile.bpacTemplatePath} onChange={e=>setProfile(p=>({...p,bpacTemplatePath:e.target.value}))} className="field-input font-mono text-sm"
-          placeholder={'例: F:\\My Labels\\食品表示ラベル62mm.lbx'} />
+        <label className="field-label">テンプレートファイル（.lbx）のパス（1行に1つ）</label>
+        <textarea rows={4} maxLength={500} wrap="off" value={profile.bpacTemplatePath} onChange={e=>setProfile(p=>({...p,bpacTemplatePath:e.target.value}))} className="field-input font-mono text-sm"
+          placeholder={'例:\nF:\\My Labels\\食品表示ラベル62mm.lbx\nF:\\My Labels\\消費期限62mm.lbx'} />
+        <p className="field-hint">2つ以上入力すると、印刷するときにレイアウトを選べます。選ぶ名前はファイル名です。一番上が最初に選ばれ、レシピごとに前回選んだものを覚えます。</p>
         <p className="field-hint">このPC上の絶対パスです。他のPCでb-PAC印刷を使う場合は、そのPC側でこの設定を入力し直してください。</p>
         <p className="field-hint">
           テンプレートが無い場合は、<a href="/templates/FoodLabelPro_sample_62mm.lbx" download className="text-brand-600 underline">サンプルテンプレート（62mm幅）</a>をダウンロードし、PC上に保存してそのパスを入力してください（使い方はヘルプの「b-PAC印刷」を参照）。

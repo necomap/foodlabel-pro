@@ -527,6 +527,9 @@ model label_print_logs {
   recipeId   String?
   printCount Int      @default(1)
   createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  // 2026-12-29: 刷り直し（lib/reprint.ts）。この印刷のうち数えずに刷り直した枚数と、同じ内容かを見分けるためのハッシュ
+  reprintedCount Int     @default(0)
+  contentKey     String? @db.VarChar(64)
   users      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([userId, createdAt], map: "idx_label_print_logs_user_date")

@@ -45,6 +45,46 @@ function buildTextFields(content: LabelContent): Record<string, string> {
   };
 }
 
+// b-PAC（bpac.js・ブラウザ拡張機能）を読み込む
+async function loadBpac(): Promise<{ bpac?: any; error?: string }> {
+  let bpac: any;
+  try {
+    // Next.jsのビルド時解決を避け、ブラウザのネイティブdynamic importとしてpublic/bpac.jsを読み込む。
+    // 2026-08修正: webpackIgnoreコメントはwebpack（バンドル）には効くが、next buildの型チェック
+    // （tsc）には効かず、import()の引数が文字列リテラルだと「Cannot find module '/bpac.js'」で
+    // ビルドが落ちていた。パスを変数に切り出す（リテラルでなくす）ことで、TypeScriptがこの
+    // dynamic importの型解決自体をスキップするようにし、ビルドエラーを回避する。
+    const bpacJsPath = '/bpac.js';
+    bpac = await import(/* webpackIgnore: true */ bpacJsPath);
+  } catch {
+    return { error: 'bpac.jsの読み込みに失敗しました（public/bpac.js が配置されているか確認してください）' };
+  }
+
+  if (typeof bpac.IsExtensionInstalled !== 'function' || !bpac.IsExtensionInstalled()) {
+    return { error: 'Brother b-PAC Extension（ブラウザ拡張機能）がインストールされていません' };
+  }
+  return { bpac };
+}
+
+/**
+ * 印刷できる状態か（拡張機能・テンプレートの有無）を印刷前に確かめる（2026-12-29）。
+ * 印刷枚数のカウント・在庫の差し引きより先に呼び、設定の問題で印刷できないのに数えてしまうのを防ぐ。
+ * プリンター本体の電源や紙切れまでは分からない。
+ */
+export async function checkBpacReady(templatePaths: string[]): Promise<BpacPrintResult> {
+  const { bpac, error } = await loadBpac();
+  if (!bpac) return { success: false, error };
+  for (const path of Array.from(new Set(templatePaths))) {
+    try {
+      if (!(await bpac.IDocument.Open(path))) return { success: false, error: `テンプレートファイルを開けませんでした（パスを確認してください）: ${path}` };
+      await bpac.IDocument.Close();
+    } catch (e: any) {
+      return { success: false, error: `テンプレートファイルを開けませんでした: ${e?.message ?? e}` };
+    }
+  }
+  return { success: true };
+}
+
 /**
  * templatePath（.lbx）を開き、contentの内容を差し込んで不定長印刷する。
  * copies: 印刷枚数（2026-11-12追加。以前は PrintOut(1, 0) で1枚固定だった）。1〜999に丸める。
@@ -56,22 +96,9 @@ export async function printFoodLabel(templatePath: string, content: LabelContent
     return { success: false, error: 'b-PACテンプレートのパスが設定されていません（設定画面で入力してください）' };
   }
 
-  let bpac: any;
-  try {
-    // Next.jsのビルド時解決を避け、ブラウザのネイティブdynamic importとしてpublic/bpac.jsを読み込む。
-    // 2026-08修正: webpackIgnoreコメントはwebpack（バンドル）には効くが、next buildの型チェック
-    // （tsc）には効かず、import()の引数が文字列リテラルだと「Cannot find module '/bpac.js'」で
-    // ビルドが落ちていた。パスを変数に切り出す（リテラルでなくす）ことで、TypeScriptがこの
-    // dynamic importの型解決自体をスキップするようにし、ビルドエラーを回避する。
-    const bpacJsPath = '/bpac.js';
-    bpac = await import(/* webpackIgnore: true */ bpacJsPath);
-  } catch {
-    return { success: false, error: 'bpac.jsの読み込みに失敗しました（public/bpac.js が配置されているか確認してください）' };
-  }
-
-  if (typeof bpac.IsExtensionInstalled !== 'function' || !bpac.IsExtensionInstalled()) {
-    return { success: false, error: 'Brother b-PAC Extension（ブラウザ拡張機能）がインストールされていません' };
-  }
+  const loaded = await loadBpac();
+  if (!loaded.bpac) return { success: false, error: loaded.error };
+  const bpac = loaded.bpac;
 
   const objDoc = bpac.IDocument;
   let opened = false;

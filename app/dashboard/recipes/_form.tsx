@@ -5,6 +5,7 @@
 'use client';
 
 import { toGrams } from '@/lib/nutrition';
+import { getIngredientWarnings } from '@/lib/ingredient-warnings';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -49,20 +50,22 @@ interface IngredientRow {
   // 以前は材料名を書き換えても ingredientId が元のまま残り、保存すると書き換える前の食材に戻っていた
   // （例：ほうじ茶をコピーして「ビーツ」と入力 → 保存後もほうじ茶）。書き換えた時点で false にし、保存前に止める。
   picked:           boolean;
+  // 2026-12-28追加: ラベル作成時に出る注意を編集中に知らせるための、食材マスタ側の情報（手入力の材料は null／false）
+  masterAllergens?:   string[] | null;
+  masterGenericName?: string | null;
+  hasComposite?:      boolean;
   // computed
   energyKcal: number | null;
   costTotal:  number | null;
 }
 
 // ---- 食材検索コンポーネント ----
-function IngredientSearch({ value, onChange, onSelect, onFocus, onBlur }: {
+function IngredientSearch({ value, onChange, onSelect }: {
   value:    string;
   onChange: (v: string) => void;
-  onSelect: (ing: { id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; nutritionUnconfirmed: boolean; originCountry?: string | null; isOwnRecord?: boolean }) => void;
-  onFocus?: () => void;
-  onBlur?: () => void;
+  onSelect: (ing: { id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; nutritionUnconfirmed: boolean; originCountry?: string | null; isOwnRecord?: boolean; genericName?: string | null; compositeIngredients?: string | null; compositeAdditives?: string | null }) => void;
 }) {
-  const [results, setResults] = useState<{ id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; originCountry?: string | null; isOwnRecord?: boolean }[]>([]);
+  const [results, setResults] = useState<{ id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; originCountry?: string | null; isOwnRecord?: boolean; genericName?: string | null; compositeIngredients?: string | null; compositeAdditives?: string | null }[]>([]);
   const [open,    setOpen]    = useState(false);
   const [loading, setLoading] = useState(false);
   const userTyped = useRef(false);
@@ -95,7 +98,6 @@ function IngredientSearch({ value, onChange, onSelect, onFocus, onBlur }: {
         <input
           type="text" value={value}
           onChange={e => { userTyped.current = true; onChange(e.target.value); }}
-          onFocus={() => {}}
           className="field-input pl-9 text-sm py-2"
           placeholder="食材名を入力（日本食品成分表から検索）"
         />
@@ -188,8 +190,10 @@ export default function RecipeForm() {
   const setVariant = (presetId: string, patch: Partial<VariantInput>) =>
     setStorageVariants(prev => ({ ...prev, [presetId]: { ...(prev[presetId] ?? EMPTY_VARIANT), ...patch } }));
 
+  // 表示内容の確認記録（レシピ詳細画面で記録）が、いまの保存内容で有効かどうか
+  const [labelChecked, setLabelChecked] = useState(false);
+
   // 材料
-  const [focusedKey, setFocusedKey] = useState<string|null>(null);
   const [ingredients, setIngredients] = useState<IngredientRow[]>([
     { key: 'r0', ingredientId: '', name: '', amount: '', unit: 'g', costPrice: '', originCountry: '', originCountryUnconfirmed: false, allergenOverride: [], nutritionUnconfirmed: false, isAdditive: false, additiveReason: '', hideFromLabel: false, processLabel: '', picked: false, energyKcal: null, costTotal: null },
   ]);
@@ -251,6 +255,7 @@ export default function RecipeForm() {
         setPrintComment(r.printComment ?? '');
         setQualityControl(r.qualityControl ?? '');
         setPopPoint((r as any).popPoint ?? '');
+        setLabelChecked(!!(r as any).labelCheck?.isCurrent);
         setStorageVariants(Object.fromEntries(sanitizeVariants((r as any).storageVariants).map(v => [v.presetId, {
           storageMethod: v.storageMethod ?? '', storageMethodEn: v.storageMethodEn ?? '', printComment: v.printComment ?? '',
           shelfLifeType: v.shelfLifeType ?? '', shelfLifeDays: v.shelfLifeDays != null ? String(v.shelfLifeDays) : '',
@@ -288,6 +293,9 @@ export default function RecipeForm() {
             ingredientAlwaysHideFromLabel: (ing as any).ingredientAlwaysHideFromLabel ?? false,
             processLabel: (ing as any).processLabel ?? '',
             picked:       true,
+            masterAllergens:   (ing as any).masterAllergens ?? null,
+            masterGenericName: (ing as any).masterGenericName ?? null,
+            hasComposite:      !!((ing as any).compositeIngredients?.trim() || (ing as any).compositeAdditives?.trim()),
           })));
         }
         if (r.steps.length > 0) setSteps(r.steps);
@@ -312,6 +320,46 @@ export default function RecipeForm() {
       energyKcal: kcal,
     });
   }, [ingredients, unitCount, salePrice]);
+
+  // ---- ラベル作成時に出る注意（2026-12-28） ----
+  // 判定は lib/ingredient-warnings.ts。食材が決まっていない行は別の注意（候補から選んでください）を出すので対象外
+  const warningsOf = (i: IngredientRow) => (i.name.trim() && i.picked ? getIngredientWarnings(i) : []);
+  const masterInfoOf = (m: { id: string; allergens: string[]; genericName?: string | null; compositeIngredients?: string | null; compositeAdditives?: string | null }) => ({
+    masterAllergens:   m.id ? m.allergens : null,
+    masterGenericName: m.id ? (m.genericName ?? null) : null,
+    hasComposite:      !!m.id && !!(m.compositeIngredients?.trim() || m.compositeAdditives?.trim()),
+  });
+
+  // 別のタブで食材マスタを直して戻ってきたら、注意が出ている材料だけ最新の食材マスタで判定し直す
+  // （入力中のほかの内容には触らない）
+  const ingredientsRef = useRef(ingredients);
+  useEffect(() => { ingredientsRef.current = ingredients; }, [ingredients]);
+  useEffect(() => {
+    let busy = false;
+    const recheck = async () => {
+      if (busy || document.visibilityState !== 'visible') return;
+      const targets = new Map<string, string>();
+      ingredientsRef.current.forEach(i => {
+        if (i.ingredientId && i.picked && getIngredientWarnings(i).some(w => w.fixInMaster)) targets.set(i.ingredientId, i.name);
+      });
+      if (targets.size === 0) return;
+      busy = true;
+      try {
+        await Promise.all(Array.from(targets, async ([id, ingName]) => {
+          const d = await fetch(`/api/ingredients?q=${encodeURIComponent(ingName)}&perPage=50`).then(r => r.json()).catch(() => null);
+          const m = d?.success ? d.data.items.find((x: any) => x.id === id) : null;
+          if (!m) return;
+          setIngredients(prev => prev.map(i => i.ingredientId !== id ? i : {
+            ...i, ...masterInfoOf(m), nutritionUnconfirmed: !m.nutrition,
+            energyKcal: m.nutrition?.energyKcal != null ? m.nutrition.energyKcal * (parseFloat(i.amount) || 0) / 100 : null,
+          }));
+        }));
+      } finally { busy = false; }
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => { window.removeEventListener('focus', recheck); document.removeEventListener('visibilitychange', recheck); };
+  }, []);
 
   // ---- 材料操作 ----
   const addIngredient = () => {
@@ -359,7 +407,7 @@ export default function RecipeForm() {
     });
   };
 
-  const onIngredientSelect = (key: string, ing: { id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; nutritionUnconfirmed: boolean; originCountry?: string | null; isOwnRecord?: boolean }) => {
+  const onIngredientSelect = (key: string, ing: { id: string; name: string; allergens: string[]; unitPrice: number | null; nutrition: { energyKcal: number | null } | null; nutritionUnconfirmed: boolean; originCountry?: string | null; isOwnRecord?: boolean; genericName?: string | null; compositeIngredients?: string | null; compositeAdditives?: string | null }) => {
     setIngredients(prev => prev.map(i => {
       if (i.key !== key) return i;
       const amount = parseFloat(i.amount) || 0;
@@ -374,6 +422,7 @@ export default function RecipeForm() {
         // その場で自動判定された値をallergenOverrideとして保持する。
         ...i, ingredientId: ing.id, name: ing.name, allergenOverride: ing.id ? [] : ing.allergens, picked: true,
         nutritionUnconfirmed: ing.nutritionUnconfirmed,
+        ...masterInfoOf(ing),
         // 食材マスタに原産地のデフォルト値が設定されていれば、それを引き継ぐ
         // （この食材が最多重量の原材料になった場合、原産国表示欄に自動で入る）
         originCountry: ing.originCountry || i.originCountry,
@@ -790,17 +839,10 @@ export default function RecipeForm() {
                   value={ing.name}
                   onChange={v => updateIngredient(ing.key, 'name', v)}
                   onSelect={s => onIngredientSelect(ing.key, s)}
-                  onFocus={() => setFocusedKey(ing.key)}
-                  onBlur={() => setFocusedKey(null)}
                 />
                 {ing.name.trim() && !ing.picked && (
                   <p className="text-xs text-amber-700 mt-0.5 flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3 shrink-0" />候補から食材を選んでください（このままでは保存できません）
-                  </p>
-                )}
-                {ing.nutritionUnconfirmed && ing.name && focusedKey === ing.key && (
-                  <p className="text-xs text-yellow-600 mt-0.5 flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3" />成分未確認（後から設定可）
                   </p>
                 )}
               </div>
@@ -855,6 +897,18 @@ export default function RecipeForm() {
               <input type="number" value={ing.costPrice}
                 onChange={e => updateIngredient(ing.key, 'costPrice', e.target.value)}
                 className="field-input w-20 text-sm py-2" placeholder="単価/g" step="0.001" />
+
+              {/* ラベル作成時に出る注意（2026-12-28）。材料名の欄は幅が狭いので、行の下に全幅で出す。
+                  削除ボタンは折り返して次の行に回ることが多く、その後に置くと次の材料の注意に見えるため、削除ボタンの前に置く */}
+              {warningsOf(ing).length > 0 && (
+                <div className="basis-full pl-12 space-y-0.5">
+                  {warningsOf(ing).map(w => (
+                    <p key={w.code} className="text-xs text-amber-700 flex items-start gap-1">
+                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" /><span>{w.message}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
 
               {/* 削除。2026-09修正: opacity-0 + group-hoverのみで表示していたため、
                   ホバー状態を持たないタッチ操作（スマホ）では表示されず削除できなかった。
@@ -1039,6 +1093,41 @@ export default function RecipeForm() {
           手順を追加
         </button>
       </div>
+
+      {/* ============================================================
+          ラベル印刷で出る注意（2026-12-28）
+          以前はラベル印刷画面で初めて分かり、レシピに戻って直す必要があった
+          ============================================================ */}
+      {(() => {
+        const list = ingredients.flatMap((ing, idx) => warningsOf(ing).map(w => ({ ...w, idx, name: ing.name.trim() })));
+        return (
+          <div className={list.length > 0 ? 'alert-warning' : 'alert-info'}>
+            {list.length > 0 ? <AlertTriangle className="w-5 h-5 flex-shrink-0" /> : <Info className="w-5 h-5 flex-shrink-0" />}
+            <div className="text-sm space-y-2">
+              {list.length > 0 && (
+                <div>
+                  <p className="font-medium">ラベルを印刷する前に確認が必要な材料があります（{list.length}件）</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {list.map(w => <li key={`${w.idx}-${w.code}`}>• {w.idx + 1}. {w.name}：{w.message}</li>)}
+                  </ul>
+                  {list.some(w => w.fixInMaster) && (
+                    <p className="mt-1">
+                      <a href="/dashboard/ingredients" target="_blank" rel="noopener" className="underline font-medium">食材マスタを別のタブで開く</a>
+                      （直してこの画面に戻ると、自動で判定し直します。入力中の内容は消えません）
+                    </p>
+                  )}
+                </div>
+              )}
+              <p>
+                {labelChecked
+                  ? 'このレシピは「表示内容の確認」が済んでいますが、品名・材料・内容量・期限・保存方法などを変えて保存すると未確認に戻ります。'
+                  : 'このレシピは「表示内容の確認」がまだ済んでいません。'}
+                印刷の前に、保存後に開くレシピ画面の「この内容で確認済みにする」を押してください。
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================
           保存ボタン

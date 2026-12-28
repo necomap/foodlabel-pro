@@ -241,6 +241,9 @@ export async function GET(_req: Request, props: Params) {
           }]).all,
           masterName:             ing.ingredient?.name ?? null,
           compositeIngredients:   compositeOf(ing).compositeIngredients,
+          // 2026-12-28: 編集画面の注意表示用（lib/ingredient-warnings.ts）
+          compositeAdditives:     compositeOf(ing).compositeAdditives,
+          masterGenericName:      (ing.ingredient as any)?.genericName ?? null,
           nutritionUnconfirmed,
           nutrition,
         };

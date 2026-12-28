@@ -77,6 +77,9 @@ export default function RecipesPage() {
     return Number.isFinite(p) && p > 0 ? p : 1;
   });
   const [total,      setTotal]      = useState(0);
+  // 2026-12-28: 検索語に合うレシピが非表示の中に何件あるか／近い名前で探した結果かどうか
+  const [hiddenMatches, setHiddenMatches] = useState(0);
+  const [fuzzy,         setFuzzy]         = useState(false);
   const [categories, setCategories] = useState<{id:string;name:string}[]>([]);
   // 2026-09-30新設: サンプルレシピ取り込みモーダル
   const [showSamples, setShowSamples] = useState(false);
@@ -145,7 +148,7 @@ export default function RecipesPage() {
       const res  = await fetch(`/api/recipes?${params}`);
       const data = await res.json();
       if (seq !== fetchSeq.current) return;
-      if (data.success) { setRecipes(data.data.items); setTotal(data.data.total); }
+      if (data.success) { setRecipes(data.data.items); setTotal(data.data.total); setHiddenMatches(data.data.hiddenMatches ?? 0); setFuzzy(!!data.data.fuzzy); }
     } catch { if (seq === fetchSeq.current) toast.error('取得に失敗しました'); } finally { if (seq === fetchSeq.current) setLoading(false); }
   }, [page, search, category, showHidden]);
 
@@ -390,7 +393,9 @@ export default function RecipesPage() {
               </Link>
             </>
           )}
-          {showHidden && total > 0 && (
+          {/* 2026-12-28: このボタンは絞り込みに関係なく非表示レシピを全部消すため、検索・カテゴリで絞り込んでいる間は出さない
+              （確認の件数が絞り込み後の件数になり、消える件数と食い違っていた） */}
+          {showHidden && total > 0 && !search && !category && (
             <button onClick={handleDeleteAllHidden} disabled={deletingHidden}
               className="btn-secondary flex items-center gap-2 text-sm bg-red-50 border-red-200 text-red-700 hover:bg-red-100 disabled:opacity-50">
               <AlertTriangle className="w-4 h-4" />
@@ -415,7 +420,7 @@ export default function RecipesPage() {
             <input type="text" value={searchInput} onChange={e=>setSearchInput(e.target.value)}
               onCompositionStart={() => setIsComposing(true)}
               onCompositionEnd={e => { setIsComposing(false); setSearchInput(e.currentTarget.value); }}
-              className="field-input pl-10" placeholder="レシピ名・バリエーション名で検索..." />
+              className="field-input pl-10" placeholder="レシピ名で検索（スペースで絞り込み　例：米粉　パン）" />
           </div>
           <div className="relative w-full sm:w-44">
             <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
@@ -437,6 +442,21 @@ export default function RecipesPage() {
           </div>
         )}
       </div>
+
+      {!loading && search && fuzzy && (recipes.length > 0 || hiddenMatches > 0) && (
+        <p className="text-sm text-stone-500">「{search}」にそのまま一致するレシピがないため、近い名前のレシピを探しました。</p>
+      )}
+      {!loading && search && !showHidden && hiddenMatches > 0 && (
+        <div className="alert-info">
+          <EyeOff className="w-5 h-5 flex-shrink-0" />
+          <div className="text-sm">
+            「{search}」に合うレシピが、非表示の中に{hiddenMatches}件あります。
+            {!selectMode && (
+              <button onClick={() => { setShowHidden(true); setPage(1); clearSelection(); }} className="ml-1 underline font-medium">非表示のレシピを見る</button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* レシピカード一覧 */}
       {loading ? (
@@ -464,7 +484,7 @@ export default function RecipesPage() {
           ) : (
             <>
               <Package className="w-12 h-12 text-stone-300 mx-auto mb-4" />
-              <p className="text-stone-500 font-medium">{showHidden ? '非表示レシピはありません' : 'レシピが見つかりません'}</p>
+              <p className="text-stone-500 font-medium">{showHidden && !search && !category ? '非表示レシピはありません' : 'レシピが見つかりません'}</p>
             </>
           )}
         </div>
@@ -511,9 +531,9 @@ export default function RecipesPage() {
                 </Link>
                 {/* 非表示/再表示ボタン */}
                 <button onClick={() => handleToggleActive(recipe.id, recipe.isActive)}
-                  className="absolute bottom-3 right-3 p-1.5 text-stone-300 hover:text-amber-500 opacity-0 group-hover:opacity-100 transition-all"
+                  className={`absolute bottom-3 right-3 p-1.5 hover:text-amber-500 transition-all ${recipe.isActive ? 'text-stone-300 opacity-0 group-hover:opacity-100' : 'text-stone-600 flex items-center gap-1 text-xs font-medium'}`}
                   title={recipe.isActive ? '非表示にする' : '再表示する'}>
-                  {recipe.isActive ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {recipe.isActive ? <EyeOff className="w-4 h-4" /> : <><Eye className="w-4 h-4" />再表示する</>}
                 </button>
               </div>
             ))}

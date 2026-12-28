@@ -11,6 +11,7 @@ import { findDisallowedIngredientIds, DISALLOWED_INGREDIENT_MESSAGE } from '@/li
 import { collectRecipeAllergens } from '@/lib/allergen';
 import { getCompositeOverrides, resolveComposite } from '@/lib/generic-name-overrides';
 import { recipeSchema, createRecipeRecord } from '@/lib/recipe-create';
+import { searchRecipes } from '@/lib/recipe-search';
 
 // ============================================================
 // GET /api/recipes - レシピ一覧
@@ -30,11 +31,6 @@ export async function GET(request: Request) {
   const where = {
     userId:   session.user.id,
     isActive: hiddenOnly ? false : (activeOnly ? true : undefined),
-    // 2026-12-13: バリエーション名でも検索できるように（例：バリエーション名に「ギフト」と入れたレシピをまとめて探す）
-    ...(search     && { OR: [
-      { name:          { contains: search, mode: 'insensitive' as const } },
-      { variationName: { contains: search, mode: 'insensitive' as const } },
-    ] }),
     ...(categoryId && { categoryId }),
   };
 
@@ -43,11 +39,30 @@ export async function GET(request: Request) {
   const readOnlyIdsPromise = getReadOnlyRecipeIds(session.user.id, (session.user as any).plan ?? 'free');
   readOnlyIdsPromise.catch(() => {}); // 先に下の問い合わせが失敗した場合の「未処理のエラー」警告を防ぐ（結果は下で await する）
 
-  const [total, recipes] = await Promise.all([
-    prisma.recipe.count({ where }),
+  // 2026-12-28: スペース区切りのAND検索・あいまい検索（lib/recipe-search.ts）。DBの部分一致では
+  // かな・全角半角の違いを吸収できないため、名前だけを先に取り出して判定し、該当ページの分だけ詳しく取得する。
+  // 非表示のレシピも含めて判定し、「非表示の中に何件あるか」を画面で知らせる（非表示にしたのを忘れて探し回るのを防ぐ）
+  let matchedIds: string[] | null = null;
+  let hiddenMatches = 0;
+  let fuzzy = false;
+  if (search.trim()) {
+    const names = await prisma.recipe.findMany({
+      where:   { userId: session.user.id, ...(categoryId && { categoryId }) },
+      orderBy: { updatedAt: 'desc' },
+      select:  { id: true, name: true, nameKana: true, variationName: true, isActive: true },
+    });
+    const result = searchRecipes(names, search);
+    fuzzy = result.fuzzy;
+    matchedIds = result.items.filter(r => where.isActive === undefined || r.isActive === where.isActive).map(r => r.id);
+    if (where.isActive === true) hiddenMatches = result.items.filter(r => !r.isActive).length;
+  }
+  const pageIds = matchedIds?.slice((page - 1) * perPage, page * perPage) ?? null;
+
+  const [total, foundRecipes] = await Promise.all([
+    matchedIds ? matchedIds.length : prisma.recipe.count({ where }),
     prisma.recipe.findMany({
-      where,
-      skip:    (page - 1) * perPage,
+      where:   pageIds ? { userId: session.user.id, id: { in: pageIds } } : where,
+      skip:    pageIds ? 0 : (page - 1) * perPage,
       take:    perPage,
       orderBy: { updatedAt: 'desc' },
       include: {
@@ -56,6 +71,11 @@ export async function GET(request: Request) {
       },
     }),
   ]);
+
+  // 検索時は、判定した順（品名での一致が先）に並べ直す
+  const recipes = pageIds
+    ? [...foundRecipes].sort((a, b) => pageIds.indexOf(a.id) - pageIds.indexOf(b.id))
+    : foundRecipes;
 
   // 複合原材料の内訳の「自分専用」上書き（詳細画面・ラベル印刷と同じく内訳からもアレルゲンを拾う）
   const compositeOverrides = await getCompositeOverrides(
@@ -114,7 +134,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     success: true,
-    data:    { items, total, page, perPage, hasMore: page * perPage < total },
+    data:    { items, total, page, perPage, hasMore: page * perPage < total, hiddenMatches, fuzzy },
   });
 }
 

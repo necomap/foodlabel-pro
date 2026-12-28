@@ -10,22 +10,23 @@ import toast from 'react-hot-toast';
 import type { LabelTemplateConfig, LabelContent } from '@/types';
 import { printFoodLabel } from '@/lib/bpac-print';
 import { printHtmlDocument } from '@/lib/print-html';
+import { searchRecipes } from '@/lib/recipe-search';
 import PrintGuide from '@/components/label/PrintGuide';
 import { resolveStoragePattern, type StoragePreset, type StorageVariant, type StorageBase } from '@/lib/storage-pattern';
 
-interface RecipeOption { id: string; name: string; variationName?: string | null; shelfLifeDays: number | null; shelfLifeType: string; contentAmount: string | null; }
+interface RecipeOption { id: string; name: string; nameKana?: string | null; variationName?: string | null; shelfLifeDays: number | null; shelfLifeType: string; contentAmount: string | null; }
 interface ShopOption   { id: string; shopName: string; isDefault: boolean; }
 
 
 // レシピ検索付きセレクト
 function RecipeSearchSelect({ recipes, value, onChange }: {
-  recipes: Array<{id:string;name:string;variationName?:string|null}>;
+  recipes: Array<{id:string;name:string;nameKana?:string|null;variationName?:string|null}>;
   value:    string;
   onChange: (v:string) => void;
 }) {
   const [search, setSearch] = useState('');
   const [open,   setOpen]   = useState(false);
-  const filtered = recipes.filter(r => r.name.includes(search) || search === '');
+  const filtered = searchRecipes(recipes, search).items;
   const selected = recipes.find(r => r.id === value);
   return (
     <div className="relative">
@@ -38,7 +39,7 @@ function RecipeSearchSelect({ recipes, value, onChange }: {
         <div className="absolute z-50 mt-1 w-full bg-white border border-cream-300 rounded-xl shadow-warm-lg overflow-hidden">
           <div className="p-2 border-b border-cream-200">
             <input type="text" value={search} onChange={e => setSearch(e.target.value)}
-              className="field-input py-1.5 text-sm" placeholder="レシピ名で検索..." autoFocus />
+              className="field-input py-1.5 text-sm" placeholder="レシピ名で検索（例：米粉　パン）" autoFocus />
           </div>
           <div className="max-h-60 overflow-y-auto">
             <button type="button" className="w-full text-left px-3 py-2 text-sm text-stone-400 hover:bg-cream-50"
@@ -334,7 +335,7 @@ export default function LabelsPage() {
 
     // レシピ一覧を取得
     fetch('/api/recipes?perPage=1000').then(r => r.json()).then(d => {
-      if (d.success) setRecipes(d.data.items.map((r: RecipeOption) => ({ id: r.id, name: r.name, shelfLifeDays: r.shelfLifeDays, shelfLifeType: r.shelfLifeType, contentAmount: r.contentAmount })));
+      if (d.success) setRecipes(d.data.items.map((r: RecipeOption) => ({ id: r.id, name: r.name, nameKana: r.nameKana, variationName: r.variationName, shelfLifeDays: r.shelfLifeDays, shelfLifeType: r.shelfLifeType, contentAmount: r.contentAmount })));
     });
     // 店舗一覧を取得
     fetch('/api/shops').then(r => r.json()).then(d => {

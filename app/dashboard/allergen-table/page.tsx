@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Filter, Printer, Search, AlertTriangle, CheckSquare, Square, Info } from 'lucide-react';
+import { searchRecipes } from '@/lib/recipe-search';
 import toast from 'react-hot-toast';
 import { printHtmlDocument } from '@/lib/print-html';
 
@@ -116,10 +117,7 @@ export default function AllergenTablePage() {
 
   // 検索・並べ替え後の表示行
   const visibleRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = q
-      ? rows.filter(r => displayName(r).toLowerCase().includes(q) || (r.nameKana ?? '').toLowerCase().includes(q))
-      : rows;
+    const filtered = searchRecipes(rows, search).items;
     const byName = (a: Row, b: Row) => (a.nameKana || a.name).localeCompare(b.nameKana || b.name, 'ja');
     return [...filtered].sort((a, b) => {
       if (settings.sortBy === 'category') {
